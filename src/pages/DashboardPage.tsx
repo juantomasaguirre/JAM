@@ -63,6 +63,7 @@ export default function DashboardPage() {
   const [displayCurrency, setDisplayCurrency] = useState<'ARS' | 'USD'>('ARS')
   const [chartType, setChartType] = useState<'bar' | 'pie'>('bar')
   const [excludedCategories, setExcludedCategories] = useState<Set<string>>(new Set())
+  const [scopeFilter, setScopeFilter] = useState<'mine' | 'shared' | 'all'>('all')
 
   function toggleCategory(name: string) {
     setExcludedCategories(prev => {
@@ -258,9 +259,15 @@ export default function DashboardPage() {
     setSettling(false)
   }
 
+  const filteredMovements = movements.filter((m) => {
+    if (scopeFilter === 'mine') return m.scope === 'individual'
+    if (scopeFilter === 'shared') return m.scope === 'shared' || m.scope === 'loan'
+    return true
+  })
+
   // Category breakdown (expenses only, all categories for bar chart)
   const catMap: Record<string, { value: number; id: string | null }> = {}
-  movements
+  filteredMovements
     .filter((m) => m.kind === 'expense')
     .forEach((m) => {
       const name = m.categories?.name ?? 'Sin categoría'
@@ -273,11 +280,11 @@ export default function DashboardPage() {
     .map(([name, { value, id }]) => ({ name, value, id }))
 
   // Monthly totals (excluded categories don't count)
-  const totalExpenses = movements
+  const totalExpenses = filteredMovements
     .filter((m) => m.kind === 'expense' && !excludedCategories.has(m.categories?.name ?? 'Sin categoría'))
     .reduce((sum, m) => sum + toDisplay(m.amount, m.currency), 0)
 
-  const totalIncome = movements
+  const totalIncome = filteredMovements
     .filter((m) => m.kind === 'income')
     .reduce((sum, m) => sum + toDisplay(m.amount, m.currency), 0)
 
@@ -390,6 +397,25 @@ export default function DashboardPage() {
             )}
           </div>
         )}
+
+        {/* Scope filter */}
+        <div className="flex justify-center">
+          <div className="flex rounded-xl overflow-hidden border border-border bg-card shadow-sm">
+            {([['mine', 'Mío'], ['shared', 'Nuestro'], ['all', 'Mío + Nuestro']] as const).map(([value, label]) => (
+              <button
+                key={value}
+                onClick={() => setScopeFilter(value)}
+                className={`px-3 py-2 text-xs font-semibold transition-colors ${
+                  scopeFilter === value
+                    ? 'bg-gray-800 text-white'
+                    : 'text-gray-400 hover:bg-gray-50'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
 
         {/* Month selector */}
         <div className="flex justify-center">
