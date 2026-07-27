@@ -94,6 +94,25 @@ dashboard muestra ese único número: quién le debe a quién y cuánto.
 > Si en el futuro hiciera falta una división desigual (ej. 70/30), se agrega una tabla
 > de splits con una migración. No antes: hoy la regla es 50/50 firme.
 
+### Monto total vs. monto subjetivo
+
+Términos usados en la UI (planilla de movimientos) para mostrar dos números por
+movimiento compartido:
+
+- **Monto total:** el monto real del movimiento (columna `amount`), independiente de
+  quién pagó. Es el mismo número para los dos usuarios.
+- **Monto subjetivo:** cuánto le afecta ese movimiento a un usuario puntual, una vez
+  descontado lo que el otro le debe o le adeuda. Fórmula:
+
+  ```
+  share = scope === 'loan' ? amount : amount / 2
+  subjetivo(usuario) = paid_by === usuario ? +share : -share
+  ```
+
+  Misma fórmula que ya usa el cálculo de saldo acumulado del dashboard: ignora `kind`
+  (gasto/ingreso) y solo mira `paid_by`. Solo aplica a `shared` y `loan` — en
+  `individual` el monto subjetivo es siempre igual al monto total (nadie más participa).
+
 ### fx_rates
 Serie histórica de cotizaciones del dólar. Una fila por (fecha, tipo de dólar).
 

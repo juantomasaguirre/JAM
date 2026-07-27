@@ -20,6 +20,7 @@ interface Movement {
   occurred_on: string
   category_id: string | null
   categories: { name: string } | null
+  paid_by: string | null
 }
 
 const SCOPE_LABEL: Record<Movement['scope'], string> = {
@@ -59,6 +60,12 @@ function formatAmount(amount: number, currency: 'ARS' | 'USD'): string {
   return currency === 'ARS' ? `$ ${num}` : `U$S ${num}`
 }
 
+function subjetivoAmount(m: Movement, currentUserId: string): number {
+  // 'loan' settlements aren't split 50/50 — they transfer the full amount.
+  const share = m.scope === 'loan' ? m.amount : m.amount / 2
+  return m.paid_by === currentUserId ? share : -share
+}
+
 function groupByDate(movements: Movement[]): [string, Movement[]][] {
   const map = new Map<string, Movement[]>()
   for (const m of movements) {
@@ -71,6 +78,7 @@ function groupByDate(movements: Movement[]): [string, Movement[]][] {
 export default function MovementsPage() {
   const [movements, setMovements] = useState<Movement[]>([])
   const [categories, setCategories] = useState<Category[]>([])
+  const [currentUserId, setCurrentUserId] = useState('')
   const [loading, setLoading] = useState(true)
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -92,10 +100,10 @@ export default function MovementsPage() {
 
   useEffect(() => {
     async function load() {
-      const [movResult, catsResult] = await Promise.all([
+      const [movResult, catsResult, userResult] = await Promise.all([
         supabase
           .from('movements')
-          .select('id, kind, scope, description, amount, currency, occurred_on, category_id, categories(name)')
+          .select('id, kind, scope, description, amount, currency, occurred_on, category_id, categories(name), paid_by')
           .order('occurred_on', { ascending: false })
           .order('created_at', { ascending: false }),
         supabase
@@ -103,9 +111,11 @@ export default function MovementsPage() {
           .select('id, name')
           .eq('is_archived', false)
           .order('name'),
+        supabase.auth.getUser(),
       ])
       if (movResult.data) setMovements(movResult.data as unknown as Movement[])
       if (catsResult.data) setCategories(catsResult.data)
+      if (userResult.data.user) setCurrentUserId(userResult.data.user.id)
       setLoading(false)
     }
     load()
@@ -259,38 +269,57 @@ export default function MovementsPage() {
               <div className="px-4 py-2 bg-sand text-xs font-semibold text-gray-500 uppercase tracking-wide">
                 {formatDate(date)}
               </div>
-              {items.map((m) => (
-                <button
-                  key={m.id}
-                  onClick={() => navigate(`/movements/${m.id}/edit`)}
-                  className="w-full bg-card border-b border-sand px-4 py-3 flex items-center justify-between text-left active:bg-sand"
-                >
-                  <div className="flex-1 min-w-0 mr-3">
-                    <p className="text-sm font-medium text-gray-900 truncate">{m.description}</p>
-                    <p className="mt-1">
-                      <span
-                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium"
-                        style={{ backgroundColor: getCategoryColor(m.categories?.name) + '26' }}
-                      >
-                        <span style={{ color: getCategoryColor(m.categories?.name) }}>
-                          {m.categories?.name ?? 'Sin categoría'}
-                        </span>
-                        <span style={{ color: getCategoryColor(m.categories?.name) }}>·</span>
-                        <span style={{ color: SCOPE_TEXT_COLOR[m.scope] }}>
-                          {SCOPE_LABEL[m.scope]}
-                        </span>
-                      </span>
-                    </p>
-                  </div>
-                  <span
-                    className={`text-sm font-semibold whitespace-nowrap ${
-                      m.kind === 'expense' ? 'text-negative' : 'text-green-600'
-                    }`}
+              {items.map((m) => {
+                const isSplit = m.scope === 'shared' || m.scope === 'loan'
+                const subjetivo = isSplit ? subjetivoAmount(m, currentUserId) : m.amount
+                return (
+                  <button
+                    key={m.id}
+                    onClick={() => navigate(`/movements/${m.id}/edit`)}
+                    className="w-full bg-card border-b border-sand px-4 py-3 flex items-center justify-between text-left active:bg-sand"
                   >
-                    {m.kind === 'expense' ? '−' : '+'} {formatAmount(m.amount, m.currency)}
-                  </span>
-                </button>
-              ))}
+                    <div className="flex-1 min-w-0 mr-3">
+                      <p className="text-sm font-medium text-gray-900 truncate">{m.description}</p>
+                      <p className="mt-1">
+                        <span
+                          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium"
+                          style={{ backgroundColor: getCategoryColor(m.categories?.name) + '26' }}
+                        >
+                          <span style={{ color: getCategoryColor(m.categories?.name) }}>
+                            {m.categories?.name ?? 'Sin categoría'}
+                          </span>
+                          <span style={{ color: getCategoryColor(m.categories?.name) }}>·</span>
+                          <span style={{ color: SCOPE_TEXT_COLOR[m.scope] }}>
+                            {SCOPE_LABEL[m.scope]}
+                          </span>
+                        </span>
+                      </p>
+                    </div>
+                    {isSplit ? (
+                      <div className="flex flex-col items-end whitespace-nowrap">
+                        <span
+                          className={`text-sm font-semibold ${
+                            subjetivo >= 0 ? 'text-green-600' : 'text-negative'
+                          }`}
+                        >
+                          {subjetivo >= 0 ? '+' : '−'} {formatAmount(Math.abs(subjetivo), m.currency)}
+                        </span>
+                        <span className="text-[11px] text-gray-400 mt-0.5">
+                          {m.kind === 'expense' ? '−' : '+'} {formatAmount(m.amount, m.currency)}
+                        </span>
+                      </div>
+                    ) : (
+                      <span
+                        className={`text-sm font-semibold whitespace-nowrap ${
+                          m.kind === 'expense' ? 'text-negative' : 'text-green-600'
+                        }`}
+                      >
+                        {m.kind === 'expense' ? '−' : '+'} {formatAmount(m.amount, m.currency)}
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
             </div>
           ))}
 

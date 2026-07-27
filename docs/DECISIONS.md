@@ -5,6 +5,19 @@
 
 ---
 
+### 2026-07-27 — Monto total vs. monto subjetivo en la planilla de movimientos
+La planilla de movimientos (`MovementsPage.tsx`) ahora muestra dos montos por
+movimiento compartido/préstamo: el **monto total** (el monto real del movimiento, en
+gris chico) y el **monto subjetivo** (cuánto le afecta a cada usuario según quién pagó,
+en verde/rojo, en la posición donde antes iba el monto único). Nombres oficiales fijados
+en `docs/DATA_MODEL.md`. Aplica a `shared` y `loan`; en `individual` no cambia nada
+(ambos montos coinciden). Para ingresos compartidos se usa la misma fórmula que ya usa
+el saldo del dashboard (ignora `kind`, solo mira `paid_by`), para mantener consistencia
+entre pantallas. **Motivo:** decisión del dueño — quería ver de un vistazo cuánto le
+afecta realmente un gasto compartido, no solo el total.
+
+---
+
 ### 2026-06-10 — Fase 1 cerrada
 Todos los criterios de éxito del PRD verificados: auth funcionando, aislamiento de
 privacidad confirmado, saldo compartido correcto, importación CSV operativa, y dashboard
