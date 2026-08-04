@@ -148,6 +148,30 @@ export default function DashboardPage() {
     loadAccumulated()
   }, [])
 
+  // Shared balance can change from another tab/device (partner adds or deletes a
+  // movement) without this component remounting — refetch it whenever the tab
+  // regains focus, not just once at mount.
+  useEffect(() => {
+    async function refetchSharedMovements() {
+      const { data } = await supabase
+        .from('movements')
+        .select('id, scope, amount, currency, paid_by')
+        .in('scope', ['shared', 'loan'])
+      if (data) setAllSharedMovements(data as unknown as AccumulatedMovement[])
+    }
+
+    function handleVisibility() {
+      if (document.visibilityState === 'visible') refetchSharedMovements()
+    }
+
+    window.addEventListener('focus', refetchSharedMovements)
+    document.addEventListener('visibilitychange', handleVisibility)
+    return () => {
+      window.removeEventListener('focus', refetchSharedMovements)
+      document.removeEventListener('visibilitychange', handleVisibility)
+    }
+  }, [])
+
   useEffect(() => {
     async function load() {
       setLoading(true)
