@@ -5,6 +5,34 @@
 
 ---
 
+### 2026-08-04 — Saldo compartido del dashboard se refresca al recuperar foco
+Bug: la tarjeta "Saldo compartido" (`DashboardPage.tsx`) se cargaba una sola vez al
+montar el componente y no tenía ningún otro disparador (sin realtime, sin polling). Si
+un movimiento shared/loan se agregaba o borraba desde otra pestaña o desde el otro
+dispositivo mientras el Dashboard seguía abierto, el número quedaba congelado hasta que
+esa pantalla se desmontaba y volvía a montarse. Fix: se agregó un `useEffect` que vuelve
+a pedir los movimientos shared/loan cuando la pestaña/ventana recupera el foco (eventos
+`focus` y `visibilitychange`), además del fetch original al montar. **Motivo:** con dos
+usuarios en dispositivos distintos, tener la pestaña abierta mientras el otro carga o
+borra algo es el escenario normal de uso, no un caso raro — el fetch único al montar no
+alcanza.
+
+**Hallazgo relacionado, no resuelto:** en la misma función, si falta la cotización MEP
+del día, `convert()` devuelve `null` y el código cae a `?? m.amount`, usando el monto
+sin convertir y mezclando pesos y dólares en la suma sin avisar. Pendiente de arreglar.
+
+---
+
+### 2026-08-04 — Filtro por usuario en la planilla de movimientos
+Se agregó un filtro "Todos / [usuario A] / [usuario B]" en el panel de filtros de
+`MovementsPage.tsx`. Regla de atribución: en movimientos `individual` se filtra por
+`owner_id` (no tienen `paid_by`); en `shared` y `loan` se filtra por `paid_by`. Así,
+filtrar por una persona muestra todo lo suyo (individual) más todo lo que esa persona
+pagó (shared/loan). **Motivo:** decisión del dueño — quería poder ver de un vistazo los
+movimientos cargados/pagados por cada usuario.
+
+---
+
 ### 2026-07-27 — Monto total vs. monto subjetivo en la planilla de movimientos
 La planilla de movimientos (`MovementsPage.tsx`) ahora muestra dos montos por
 movimiento compartido/préstamo: el **monto total** (el monto real del movimiento, en
