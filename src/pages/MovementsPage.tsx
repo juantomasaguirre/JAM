@@ -10,6 +10,11 @@ interface Category {
   name: string
 }
 
+interface Profile {
+  id: string
+  display_name: string
+}
+
 interface Movement {
   id: string
   kind: 'expense' | 'income'
@@ -21,6 +26,7 @@ interface Movement {
   category_id: string | null
   categories: { name: string } | null
   paid_by: string | null
+  owner_id: string
 }
 
 const SCOPE_LABEL: Record<Movement['scope'], string> = {
@@ -78,6 +84,7 @@ function groupByDate(movements: Movement[]): [string, Movement[]][] {
 export default function MovementsPage() {
   const [movements, setMovements] = useState<Movement[]>([])
   const [categories, setCategories] = useState<Category[]>([])
+  const [profiles, setProfiles] = useState<Profile[]>([])
   const [currentUserId, setCurrentUserId] = useState('')
   const [loading, setLoading] = useState(true)
   const navigate = useNavigate()
@@ -87,6 +94,7 @@ export default function MovementsPage() {
   const [filterCurrency, setFilterCurrency] = useState<'all' | 'ARS' | 'USD'>('all')
   const [filterFrom, setFilterFrom] = useState(searchParams.get('from') ?? '')
   const [filterTo, setFilterTo] = useState(searchParams.get('to') ?? '')
+  const [filterUser, setFilterUser] = useState('')
   const [showFilters, setShowFilters] = useState(
     Boolean(searchParams.get('category') || searchParams.get('from') || searchParams.get('to'))
   )
@@ -96,14 +104,15 @@ export default function MovementsPage() {
     filterCurrency !== 'all',
     filterFrom !== '',
     filterTo !== '',
+    filterUser !== '',
   ].filter(Boolean).length
 
   useEffect(() => {
     async function load() {
-      const [movResult, catsResult, userResult] = await Promise.all([
+      const [movResult, catsResult, profilesResult, userResult] = await Promise.all([
         supabase
           .from('movements')
-          .select('id, kind, scope, description, amount, currency, occurred_on, category_id, categories(name), paid_by')
+          .select('id, kind, scope, description, amount, currency, occurred_on, category_id, categories(name), paid_by, owner_id')
           .order('occurred_on', { ascending: false })
           .order('created_at', { ascending: false }),
         supabase
@@ -111,10 +120,12 @@ export default function MovementsPage() {
           .select('id, name')
           .eq('is_archived', false)
           .order('name'),
+        supabase.from('profiles').select('id, display_name'),
         supabase.auth.getUser(),
       ])
       if (movResult.data) setMovements(movResult.data as unknown as Movement[])
       if (catsResult.data) setCategories(catsResult.data)
+      if (profilesResult.data) setProfiles(profilesResult.data)
       if (userResult.data.user) setCurrentUserId(userResult.data.user.id)
       setLoading(false)
     }
@@ -130,6 +141,7 @@ export default function MovementsPage() {
     setFilterCurrency('all')
     setFilterFrom('')
     setFilterTo('')
+    setFilterUser('')
   }
 
   const filtered = movements.filter((m) => {
@@ -137,6 +149,10 @@ export default function MovementsPage() {
     if (filterCurrency !== 'all' && m.currency !== filterCurrency) return false
     if (filterFrom && m.occurred_on < filterFrom) return false
     if (filterTo && m.occurred_on > filterTo) return false
+    if (filterUser) {
+      const attributedTo = m.scope === 'individual' ? m.owner_id : m.paid_by
+      if (attributedTo !== filterUser) return false
+    }
     return true
   })
 
@@ -208,6 +224,32 @@ export default function MovementsPage() {
                 }`}
               >
                 {c === 'all' ? 'Todas' : c}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex gap-2">
+            <button
+              onClick={() => setFilterUser('')}
+              className={`flex-1 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
+                filterUser === ''
+                  ? 'bg-primary text-white border-primary'
+                  : 'bg-card text-gray-500 border-border'
+              }`}
+            >
+              Todos
+            </button>
+            {profiles.map((p) => (
+              <button
+                key={p.id}
+                onClick={() => setFilterUser(p.id)}
+                className={`flex-1 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
+                  filterUser === p.id
+                    ? 'bg-primary text-white border-primary'
+                    : 'bg-card text-gray-500 border-border'
+                }`}
+              >
+                {p.display_name}
               </button>
             ))}
           </div>
