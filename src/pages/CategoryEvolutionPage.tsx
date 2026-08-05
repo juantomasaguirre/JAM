@@ -47,6 +47,7 @@ export default function CategoryEvolutionPage() {
 
   const [displayCurrency, setDisplayCurrency] = useState<'ARS' | 'USD'>('ARS')
   const [chartData, setChartData] = useState<ChartPoint[]>([])
+  const [unconvertedCount, setUnconvertedCount] = useState(0)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -83,12 +84,17 @@ export default function CategoryEvolutionPage() {
       // Convert each movement at its own date, then group. Doing it the other way
       // round — grouping first and applying a monthly average — smears the rate
       // across the month and drifts badly in a month with a sharp jump.
+      let unconverted = 0
       for (const m of allMovements) {
         const key = m.occurred_on.slice(0, 7)
         if (!(key in totals)) continue
         const converted = convert(m.amount, m.currency as 'ARS' | 'USD', displayCurrency, rateAt(m.occurred_on))
+        // Falling back to the raw amount mixes currencies; surface it instead of
+        // letting the chart present a mixed total as if it were clean.
+        if (converted === null) unconverted++
         totals[key] += converted ?? m.amount
       }
+      setUnconvertedCount(unconverted)
 
       setChartData(
         slots.map((slot) => ({
@@ -128,8 +134,17 @@ export default function CategoryEvolutionPage() {
 
       <div className="p-4 max-w-lg mx-auto space-y-4">
         <p className="text-xs text-gray-400 uppercase tracking-wide font-semibold">
-          Últimos 12 meses · MEP promedio mensual
+          Últimos 12 meses · MEP del día de cada movimiento
         </p>
+
+        {!loading && unconvertedCount > 0 && (
+          <p className="text-xs text-amber-700">
+            ⚠ {unconvertedCount === 1
+              ? 'Un movimiento no tiene cotización para su fecha'
+              : `${unconvertedCount} movimientos no tienen cotización para su fecha`}
+            {' '}y se sumaron sin convertir. Estos totales mezclan ARS y USD.
+          </p>
+        )}
 
         {loading ? (
           <div className="flex justify-center pt-8 text-gray-400 text-sm">Cargando…</div>

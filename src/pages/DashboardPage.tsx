@@ -210,6 +210,13 @@ export default function DashboardPage() {
     return convert(amount, currency, displayCurrency, rateAt(occurredOn)) ?? amount
   }
 
+  // A movement with no rate for its date falls back to its raw amount, which silently
+  // adds pesos to dollars. Count those so the total can say so instead of passing
+  // itself off as correct — DATA_MODEL.md requires flagging it in the UI.
+  function missingRate(m: { currency: 'ARS' | 'USD'; occurred_on: string }): boolean {
+    return m.currency !== displayCurrency && rateAt(m.occurred_on) === null
+  }
+
   const otherUser = profiles.find((p) => p.id !== currentUserId)
 
   // Finance summary — independent of selected month
@@ -306,6 +313,9 @@ export default function DashboardPage() {
 
   const balance = totalIncome - totalExpenses
 
+  const monthlyUnconverted = filteredMovements.filter(missingRate).length
+  const sharedUnconverted = allSharedMovements.filter(missingRate).length
+
   const maxCatValue = categoryData[0]?.value || 1
 
   return (
@@ -368,6 +378,14 @@ export default function DashboardPage() {
                 {settling ? 'Registrando…' : 'Saldar deuda'}
               </button>
             </div>
+          )}
+          {!allLoading && sharedUnconverted > 0 && (
+            <p className="text-xs text-amber-700 mt-2">
+              ⚠ {sharedUnconverted === 1
+                ? 'Un movimiento compartido no tiene cotización para su fecha'
+                : `${sharedUnconverted} movimientos compartidos no tienen cotización para su fecha`}
+              {' '}y se sumaron sin convertir. Este saldo mezcla ARS y USD.
+            </p>
           )}
           {settleError && <p className="text-xs text-negative mt-1">{settleError}</p>}
         </div>
@@ -474,6 +492,14 @@ export default function DashboardPage() {
                   {balance >= 0 ? '+' : '−'}{formatAmount(balance, displayCurrency)}
                 </span>
               </div>
+              {monthlyUnconverted > 0 && (
+                <p className="border-t border-gray-100 pt-3 text-xs text-amber-700">
+                  ⚠ {monthlyUnconverted === 1
+                    ? 'Un movimiento no tiene cotización para su fecha'
+                    : `${monthlyUnconverted} movimientos no tienen cotización para su fecha`}
+                  {' '}y se sumaron sin convertir. Estos totales mezclan ARS y USD.
+                </p>
+              )}
             </div>
 
             {/* Category breakdown */}
