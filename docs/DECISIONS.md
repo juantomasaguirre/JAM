@@ -5,6 +5,64 @@
 
 ---
 
+### 2026-08-05 — Backfill histórico de `fx_rates` desde ArgentinaDatos
+Se hizo el backfill que `DATA_MODEL.md` dejaba previsto como "opcional": **28.543 filas**,
+las 7 cotizaciones completas desde el inicio de cada serie hasta 2026-08-04. Implementado
+como Edge Function `backfill-fx-rates`, invocada a mano una vez y guardada en el repo por
+si hace falta repetirla.
+
+Decisiones tomadas:
+- **Las 7 cotizaciones, no solo MEP.** La app usa MEP fijo (decisión 2026-06-09), pero el
+  cron diario ya guarda las 7 y traer el histórico completo cuesta ~3 MB contra 500 MB de
+  free tier. Así la tabla queda internamente consistente y no hay que volver a esto.
+- **Nunca pisa lo existente** (`ignoreDuplicates`). Las filas que ya había escrito DolarAPI
+  quedaron intactas — se verificó: cada tipo insertó exactamente 3 menos de las que trajo,
+  que son 2026-06-09, 06-10 y 08-04. La función es idempotente.
+- **Función aparte, no se tocó `fetch-fx-rates`.** ArgentinaDatos viene un día atrasado;
+  DolarAPI da el valor de hoy en tiempo real. Son dos trabajos distintos y mezclarlos
+  degradaría el cron diario.
+- **Deployada CON verificación de JWT** (a diferencia de `fetch-fx-rates`, que es
+  `--no-verify-jwt` porque la llama el cron). No necesita ser pública.
+
+**Corrección a `DATA_MODEL.md`:** el dominio anotado era `api.argentinedatos.com` (con "e"),
+que no resuelve. El correcto es `api.argentinadatos.com`.
+
+**Resultado:** todos los movimientos del hogar tienen cotización real disponible (ARS desde
+2020-05-01, USD desde 2023-12-06; MEP arranca en 2018-10-29). Falta un único día en toda la
+serie MEP, el 2026-08-01, que el carry-forward cubre. **Motivo:** sin esto, cualquier vista
+histórica anterior a junio 2026 no tenía con qué convertir y caía en un fallback silencioso
+que sumaba pesos y dólares como si fueran la misma unidad.
+
+---
+
+### 2026-08-05 — Cron de cotizaciones arreglado: faltaba habilitar `pg_net`
+El job `fetch-fx-rates-daily` nunca funcionó. No "dejó de andar": falló todos los días
+desde que se creó (2026-06-09) con `ERROR: schema "net" does not exist`. La migración
+`20260609000003_schedule_fx_rates_cron.sql` programa el job con un comando que llama a
+`net.http_post()`, función que provee la extensión **`pg_net`** — que nunca se habilitó
+en la base. Como `cron.schedule()` guarda el comando como texto plano y no lo valida,
+el job se creó igual, quedó `active = true` y corrió puntual a las 11:00 UTC durante dos
+meses, fallando siempre. Las únicas filas que había en `fx_rates` (2026-06-09 y 06-10)
+eran de invocaciones manuales de la Fase 1.
+
+Fix: migración `20260805000001_enable_pg_net.sql` con `create extension if not exists
+pg_net;`. No hubo que tocar el job: ya existía, estaba activo y su comando era correcto.
+Verificado end-to-end acelerando temporalmente el schedule a `* * * * *`: tres corridas
+`succeeded` consecutivas escribiendo en `fx_rates`, y schedule restaurado a `0 11 * * *`.
+
+Detalle para el futuro: `pg_net` queda registrada con `extnamespace = public`, pero su
+script interno crea el schema `net` y ahí viven las funciones. Que `pg_extension` diga
+`public` es cosmético y no requiere ajustar el comando del cron.
+
+**Motivo / lección:** un cron programado no es un cron que anda. `cron.schedule()` no
+valida nada, así que el job puede existir y estar activo mientras falla en silencio —
+no hay ninguna señal en la UI de Supabase. Toda migración que programe un job debe
+habilitar sus extensiones en la misma migración, y toda tarea programada nueva se
+verifica mirando `cron.job_run_details`, no asumiendo que porque está en `cron.job`
+funciona.
+
+---
+
 ### 2026-08-04 — Saldo compartido del dashboard se refresca al recuperar foco
 Bug: la tarjeta "Saldo compartido" (`DashboardPage.tsx`) se cargaba una sola vez al
 montar el componente y no tenía ningún otro disparador (sin realtime, sin polling). Si

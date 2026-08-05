@@ -167,9 +167,15 @@ Decisiones de conversión:
   **Edge Function programado (Supabase Cron) corre una vez por día**, toma las
   cotizaciones y hace upsert en `fx_rates`. Así la serie histórica se construye hacia
   adelante desde el día 1.
-- Backfill opcional de fechas pasadas (movimientos viejos): existe ArgentinaDatos
-  (`https://api.argentinedatos.com`) con series históricas. Considerarlo solo si hace
-  falta cargar movimientos previos al arranque. No es parte del MVP base.
+- **Backfill histórico: HECHO** (2026-08-05). Fuente: ArgentinaDatos
+  (`https://api.argentinadatos.com/v1/cotizaciones/dolares/{casa}`), gratis, sin key,
+  mismos nombres de `casa` que DolarAPI. Devuelve la serie diaria completa (calendario,
+  no días hábiles). Implementado en la Edge Function `backfill-fx-rates`, que se invoca
+  a mano y es idempotente: nunca pisa una cotización existente. Cobertura por tipo:
+  oficial/blue/mayorista desde 2011-01-03, ccl desde 2013-01-02, mep desde 2018-10-29,
+  tarjeta desde 2019-12-23, cripto desde 2023-02-07.
+- ArgentinaDatos viene **un día atrasado**, por eso no reemplaza a DolarAPI en el cron
+  diario: son dos trabajos distintos (histórico vs. valor de hoy en tiempo real).
 
 ## RLS (Row Level Security)
 
