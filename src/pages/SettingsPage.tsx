@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { supabase } from '../lib/supabase'
+import { supabase, fetchAllRows } from '../lib/supabase'
 import NavBar from '../components/NavBar'
 
 function localToday(): string {
@@ -46,21 +46,28 @@ export default function SettingsPage() {
     setExporting(true)
     setExportError('')
 
-    const { data, error } = await supabase
-      .from('movements')
-      .select('occurred_on, description, categories(name), kind, scope, amount, currency')
-      .gte('occurred_on', dateFrom)
-      .lte('occurred_on', dateTo)
-      .order('occurred_on', { ascending: false })
-
-    if (error || !data) {
+    // Paged: an export that silently stops at 1000 rows is worse than one that fails,
+    // because the file looks complete.
+    let data: MovementRow[]
+    try {
+      data = await fetchAllRows<MovementRow>((from, to) =>
+        supabase
+          .from('movements')
+          .select('occurred_on, description, categories(name), kind, scope, amount, currency')
+          .gte('occurred_on', dateFrom)
+          .lte('occurred_on', dateTo)
+          .order('occurred_on', { ascending: false })
+          .order('id', { ascending: false })
+          .range(from, to),
+      )
+    } catch {
       setExportError('Error al exportar. Intentá de nuevo.')
       setExporting(false)
       return
     }
 
     const header = ['Fecha', 'Descripción', 'Categoría', 'Tipo', 'Alcance', 'Monto', 'Moneda']
-    const rows = (data as unknown as MovementRow[]).map((m) => [
+    const rows = data.map((m) => [
       m.occurred_on,
       m.description ?? '',
       m.categories?.name ?? 'Sin categoría',

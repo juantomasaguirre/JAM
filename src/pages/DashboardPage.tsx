@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { PieChart, Pie, Cell, Tooltip, Legend, ResponsiveContainer } from 'recharts'
-import { supabase } from '../lib/supabase'
+import { supabase, fetchAllRows } from '../lib/supabase'
 import { convert, formatAmount, lastDayOfMonth, fetchMepRates, buildRateLookup, type FxRate } from '../lib/fx'
 import { getCategoryColor } from '../lib/categoryColors'
 import NavBar from '../components/NavBar'
@@ -28,7 +28,19 @@ interface AccumulatedMovement {
   paid_by: string | null
 }
 
-const ACCUMULATED_FIELDS = 'id, scope, amount, currency, occurred_on, paid_by'
+// Single definition on purpose: this query lives in three places (mount, tab focus,
+// post-settle) and having three copies is how one of them silently drifted out of
+// sync — it kept an older field list and lost occurred_on.
+function fetchSharedMovements(): Promise<AccumulatedMovement[]> {
+  return fetchAllRows<AccumulatedMovement>((from, to) =>
+    supabase
+      .from('movements')
+      .select('id, scope, amount, currency, occurred_on, paid_by')
+      .in('scope', ['shared', 'loan'])
+      .order('id', { ascending: true })
+      .range(from, to),
+  )
+}
 
 interface Profile {
   id: string
@@ -100,11 +112,8 @@ export default function DashboardPage() {
 
   useEffect(() => {
     async function loadAccumulated() {
-      const [sharedResult, rates, catsResult, profilesResult, userResult, debtsResult, installmentsResult, investmentsResult, budgetsResult] = await Promise.all([
-        supabase
-          .from('movements')
-          .select(ACCUMULATED_FIELDS)
-          .in('scope', ['shared', 'loan']),
+      const [shared, rates, catsResult, profilesResult, userResult, debtsResult, installmentsResult, investmentsResult, budgetsResult] = await Promise.all([
+        fetchSharedMovements(),
         // Whole MEP series, not just the latest rate: every movement converts with
         // the rate of its own occurred_on. Also serves the monthly view below.
         fetchMepRates(),
@@ -120,7 +129,7 @@ export default function DashboardPage() {
         supabase.from('category_budgets').select('category_id, monthly_limit'),
       ])
 
-      if (sharedResult.data) setAllSharedMovements(sharedResult.data as unknown as AccumulatedMovement[])
+      setAllSharedMovements(shared)
       setMepRates(rates)
 
       const expCat = catsResult.data?.find((c: { kind: string }) => c.kind === 'expense')
@@ -156,12 +165,10 @@ export default function DashboardPage() {
   // movement) without this component remounting — refetch it whenever the tab
   // regains focus, not just once at mount.
   useEffect(() => {
-    async function refetchSharedMovements() {
-      const { data } = await supabase
-        .from('movements')
-        .select(ACCUMULATED_FIELDS)
-        .in('scope', ['shared', 'loan'])
-      if (data) setAllSharedMovements(data as unknown as AccumulatedMovement[])
+    function refetchSharedMovements() {
+      fetchSharedMovements()
+        .then(setAllSharedMovements)
+        .catch((err) => console.error('Shared balance refetch failed', err))
     }
 
     function handleVisibility() {
@@ -272,11 +279,12 @@ export default function DashboardPage() {
       return
     }
 
-    const { data } = await supabase
-      .from('movements')
-      .select('id, scope, amount, currency, paid_by')
-      .in('scope', ['shared', 'loan'])
-    if (data) setAllSharedMovements(data as unknown as AccumulatedMovement[])
+    try {
+      setAllSharedMovements(await fetchSharedMovements())
+    } catch (err) {
+      setSettleError('El movimiento se registró, pero no se pudo recargar el saldo.')
+      console.error('Shared balance refetch after settle failed', err)
+    }
 
     setRefreshKey((k) => k + 1)
     setSettling(false)

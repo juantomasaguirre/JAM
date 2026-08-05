@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { supabase } from '../lib/supabase'
+import { supabase, fetchAllRows } from '../lib/supabase'
 import { getCategoryColor } from '../lib/categoryColors'
 import NavBar from '../components/NavBar'
 import BottomNav from '../components/BottomNav'
@@ -109,12 +109,18 @@ export default function MovementsPage() {
 
   useEffect(() => {
     async function load() {
-      const [movResult, catsResult, profilesResult, userResult] = await Promise.all([
-        supabase
-          .from('movements')
-          .select('id, kind, scope, description, amount, currency, occurred_on, category_id, categories(name), paid_by, owner_id')
-          .order('occurred_on', { ascending: false })
-          .order('created_at', { ascending: false }),
+      const [movs, catsResult, profilesResult, userResult] = await Promise.all([
+        // Paged: the list is unbounded and already past 1000 rows, where PostgREST
+        // would quietly drop the oldest movements. id breaks ties so paging is stable.
+        fetchAllRows<Movement>((from, to) =>
+          supabase
+            .from('movements')
+            .select('id, kind, scope, description, amount, currency, occurred_on, category_id, categories(name), paid_by, owner_id')
+            .order('occurred_on', { ascending: false })
+            .order('created_at', { ascending: false })
+            .order('id', { ascending: false })
+            .range(from, to),
+        ),
         supabase
           .from('categories')
           .select('id, name')
@@ -123,13 +129,16 @@ export default function MovementsPage() {
         supabase.from('profiles').select('id, display_name'),
         supabase.auth.getUser(),
       ])
-      if (movResult.data) setMovements(movResult.data as unknown as Movement[])
+      setMovements(movs)
       if (catsResult.data) setCategories(catsResult.data)
       if (profilesResult.data) setProfiles(profilesResult.data)
       if (userResult.data.user) setCurrentUserId(userResult.data.user.id)
       setLoading(false)
     }
-    load()
+    load().catch((err) => {
+      console.error('Movements load failed', err)
+      setLoading(false)
+    })
   }, [])
 
   async function handleLogout() {

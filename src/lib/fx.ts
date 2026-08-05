@@ -1,33 +1,18 @@
-import { supabase } from './supabase'
+import { supabase, fetchAllRows } from './supabase'
 
 export type FxRate = { rate_date: string; sell: number | null }
 
-const PAGE_SIZE = 1000
-
-// PostgREST caps every response at max_rows (1000) and truncates without erroring,
-// so the series has to be paged through explicitly. The MEP series is ~2800 rows and
-// grows by one a day: asking for it in one shot would silently drop the oldest years.
-export async function fetchMepRates(): Promise<FxRate[]> {
-  const all: FxRate[] = []
-
-  for (let page = 0; ; page++) {
-    const { data, error } = await supabase
+// ~2800 rows and growing by one a day, so it must be paged: a single-shot read
+// would silently drop the oldest years.
+export function fetchMepRates(): Promise<FxRate[]> {
+  return fetchAllRows<FxRate>((from, to) =>
+    supabase
       .from('fx_rates')
       .select('rate_date, sell')
       .eq('dollar_type', 'mep')
       .order('rate_date', { ascending: true })
-      .range(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE - 1)
-
-    // Throw rather than return a partial series: a short read here would look
-    // exactly like "no rate for those dates" and quietly skew every total.
-    if (error) throw error
-    if (!data || data.length === 0) break
-
-    all.push(...data)
-    if (data.length < PAGE_SIZE) break
-  }
-
-  return all
+      .range(from, to),
+  )
 }
 
 // Returns a lookup implementing the fx_rate() rule from docs/DATA_MODEL.md:
