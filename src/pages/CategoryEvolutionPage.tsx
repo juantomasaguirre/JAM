@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom'
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts'
 import { supabase } from '../lib/supabase'
-import { getMonthlyAvgMep, convert, formatAmount, lastDayOfMonth } from '../lib/fx'
+import { convert, formatAmount, lastDayOfMonth, fetchMepRates, buildRateLookup } from '../lib/fx'
 import { getCategoryColor } from '../lib/categoryColors'
 import NavBar from '../components/NavBar'
 
@@ -58,7 +58,7 @@ export default function CategoryEvolutionPage() {
       const startDate = slots[0].dateFrom
       const endDate = slots[11].dateTo
 
-      const [movResult, ratesResult] = await Promise.all([
+      const [movResult, rates] = await Promise.all([
         supabase
           .from('movements')
           .select('amount, currency, occurred_on, kind')
@@ -66,67 +66,27 @@ export default function CategoryEvolutionPage() {
           .eq('kind', 'expense')
           .gte('occurred_on', startDate)
           .lte('occurred_on', endDate),
-        supabase
-          .from('fx_rates')
-          .select('sell, rate_date')
-          .eq('dollar_type', 'mep')
-          .gte('rate_date', startDate)
-          .lte('rate_date', endDate),
+        fetchMepRates(),
       ])
 
       const allMovements: { amount: number; currency: string; occurred_on: string }[] =
         (movResult.data as unknown as { amount: number; currency: string; occurred_on: string }[]) ?? []
 
-      const allRates: { sell: number | null; rate_date: string }[] = ratesResult.data ?? []
+      const rateAt = buildRateLookup(rates)
 
-      // Group rates by YYYY-MM
-      const ratesByMonth: Record<string, { sell: number | null }[]> = {}
-      for (const r of allRates) {
-        const key = r.rate_date.slice(0, 7)
-        if (!ratesByMonth[key]) ratesByMonth[key] = []
-        ratesByMonth[key].push({ sell: r.sell })
-      }
-
-      // Compute per-month avg MEP with carry-forward
-      let lastKnownRate: number | null = null
-      const monthlyRate: Record<string, number | null> = {}
-      for (const slot of slots) {
-        const key = `${slot.year}-${String(slot.month).padStart(2, '0')}`
-        const avg = getMonthlyAvgMep(ratesByMonth[key] ?? [])
-        if (avg !== null) lastKnownRate = avg
-        monthlyRate[key] = avg ?? lastKnownRate
-      }
-
-      // If no rates at all in the window, try to fetch the most recent prior rate
-      if (lastKnownRate === null) {
-        const { data: prior } = await supabase
-          .from('fx_rates')
-          .select('sell')
-          .eq('dollar_type', 'mep')
-          .lt('rate_date', startDate)
-          .order('rate_date', { ascending: false })
-          .limit(1)
-          .single()
-        if (prior?.sell) {
-          lastKnownRate = prior.sell
-          for (const key of Object.keys(monthlyRate)) {
-            if (monthlyRate[key] === null) monthlyRate[key] = lastKnownRate
-          }
-        }
-      }
-
-      // Group movements by month and compute totals using current displayCurrency
       const totals: Record<string, number> = {}
       for (const slot of slots) {
         const key = `${slot.year}-${String(slot.month).padStart(2, '0')}`
         totals[key] = 0
       }
 
+      // Convert each movement at its own date, then group. Doing it the other way
+      // round — grouping first and applying a monthly average — smears the rate
+      // across the month and drifts badly in a month with a sharp jump.
       for (const m of allMovements) {
         const key = m.occurred_on.slice(0, 7)
         if (!(key in totals)) continue
-        const rate = monthlyRate[key] ?? null
-        const converted = convert(m.amount, m.currency as 'ARS' | 'USD', displayCurrency, rate)
+        const converted = convert(m.amount, m.currency as 'ARS' | 'USD', displayCurrency, rateAt(m.occurred_on))
         totals[key] += converted ?? m.amount
       }
 
@@ -141,7 +101,12 @@ export default function CategoryEvolutionPage() {
 
       setLoading(false)
     }
-    load()
+    // fetchMepRates throws instead of returning a truncated series — don't leave
+    // the page stuck on the spinner if that happens.
+    load().catch((err) => {
+      console.error('Category evolution load failed', err)
+      setLoading(false)
+    })
   }, [id, displayCurrency])
 
   const maxVal = Math.max(...chartData.map((d) => d.total), 1)

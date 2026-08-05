@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { PieChart, Pie, Cell, Tooltip, Legend, ResponsiveContainer } from 'recharts'
 import { supabase } from '../lib/supabase'
-import { getMonthlyAvgMep, convert, formatAmount, lastDayOfMonth } from '../lib/fx'
+import { convert, formatAmount, lastDayOfMonth, fetchMepRates, buildRateLookup, type FxRate } from '../lib/fx'
 import { getCategoryColor } from '../lib/categoryColors'
 import NavBar from '../components/NavBar'
 import BottomNav from '../components/BottomNav'
@@ -13,6 +13,7 @@ interface Movement {
   scope: 'individual' | 'shared' | 'loan'
   amount: number
   currency: 'ARS' | 'USD'
+  occurred_on: string
   paid_by: string | null
   category_id: string | null
   categories: { name: string } | null
@@ -23,8 +24,11 @@ interface AccumulatedMovement {
   scope: 'shared' | 'loan'
   amount: number
   currency: 'ARS' | 'USD'
+  occurred_on: string
   paid_by: string | null
 }
+
+const ACCUMULATED_FIELDS = 'id, scope, amount, currency, occurred_on, paid_by'
 
 interface Profile {
   id: string
@@ -76,13 +80,12 @@ export default function DashboardPage() {
 
   // Monthly data
   const [movements, setMovements] = useState<Movement[]>([])
-  const [avgMepRate, setAvgMepRate] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
   const [refreshKey, setRefreshKey] = useState(0)
 
   // Accumulated balance data (loaded once, refreshed after settlement)
   const [allSharedMovements, setAllSharedMovements] = useState<AccumulatedMovement[]>([])
-  const [latestMepRate, setLatestMepRate] = useState<number | null>(null)
+  const [mepRates, setMepRates] = useState<FxRate[]>([])
   const [liquidacionesIds, setLiquidacionesIds] = useState<{ expense: string | null; income: string | null }>({ expense: null, income: null })
   const [profiles, setProfiles] = useState<Profile[]>([])
   const [currentUserId, setCurrentUserId] = useState('')
@@ -97,18 +100,14 @@ export default function DashboardPage() {
 
   useEffect(() => {
     async function loadAccumulated() {
-      const [sharedResult, rateResult, catsResult, profilesResult, userResult, debtsResult, installmentsResult, investmentsResult, budgetsResult] = await Promise.all([
+      const [sharedResult, rates, catsResult, profilesResult, userResult, debtsResult, installmentsResult, investmentsResult, budgetsResult] = await Promise.all([
         supabase
           .from('movements')
-          .select('id, scope, amount, currency, paid_by')
+          .select(ACCUMULATED_FIELDS)
           .in('scope', ['shared', 'loan']),
-        supabase
-          .from('fx_rates')
-          .select('sell')
-          .eq('dollar_type', 'mep')
-          .order('rate_date', { ascending: false })
-          .limit(1)
-          .single(),
+        // Whole MEP series, not just the latest rate: every movement converts with
+        // the rate of its own occurred_on. Also serves the monthly view below.
+        fetchMepRates(),
         supabase
           .from('categories')
           .select('id, kind')
@@ -122,7 +121,7 @@ export default function DashboardPage() {
       ])
 
       if (sharedResult.data) setAllSharedMovements(sharedResult.data as unknown as AccumulatedMovement[])
-      setLatestMepRate(rateResult.data?.sell ?? null)
+      setMepRates(rates)
 
       const expCat = catsResult.data?.find((c: { kind: string }) => c.kind === 'expense')
       const incCat = catsResult.data?.find((c: { kind: string }) => c.kind === 'income')
@@ -145,7 +144,12 @@ export default function DashboardPage() {
       setBudgetByCatId(budgetMap)
       setAllLoading(false)
     }
-    loadAccumulated()
+    // fetchMepRates throws on a failed page rather than returning a short series;
+    // stop the spinner so the page renders instead of hanging on a silent failure.
+    loadAccumulated().catch((err) => {
+      console.error('Dashboard load failed', err)
+      setAllLoading(false)
+    })
   }, [])
 
   // Shared balance can change from another tab/device (partner adds or deletes a
@@ -155,7 +159,7 @@ export default function DashboardPage() {
     async function refetchSharedMovements() {
       const { data } = await supabase
         .from('movements')
-        .select('id, scope, amount, currency, paid_by')
+        .select(ACCUMULATED_FIELDS)
         .in('scope', ['shared', 'loan'])
       if (data) setAllSharedMovements(data as unknown as AccumulatedMovement[])
     }
@@ -179,43 +183,31 @@ export default function DashboardPage() {
       const dateFrom = `${year}-${String(month).padStart(2, '0')}-01`
       const dateTo = lastDayOfMonth(year, month)
 
-      const [movResult, ratesResult] = await Promise.all([
-        supabase
-          .from('movements')
-          .select('id, kind, scope, amount, currency, paid_by, category_id, categories(name)')
-          .gte('occurred_on', dateFrom)
-          .lte('occurred_on', dateTo),
-        supabase
-          .from('fx_rates')
-          .select('sell')
-          .eq('dollar_type', 'mep')
-          .gte('rate_date', dateFrom)
-          .lte('rate_date', dateTo),
-      ])
-
-      let mepAvg = getMonthlyAvgMep(ratesResult.data ?? [])
-
-      if (mepAvg === null) {
-        const { data: prior } = await supabase
-          .from('fx_rates')
-          .select('sell')
-          .eq('dollar_type', 'mep')
-          .lt('rate_date', dateFrom)
-          .order('rate_date', { ascending: false })
-          .limit(1)
-          .single()
-        mepAvg = prior?.sell ?? null
-      }
+      // No fx query here: rates come from the series loaded once above, and each
+      // movement converts with the rate of its own occurred_on.
+      const movResult = await supabase
+        .from('movements')
+        .select('id, kind, scope, amount, currency, occurred_on, paid_by, category_id, categories(name)')
+        .gte('occurred_on', dateFrom)
+        .lte('occurred_on', dateTo)
 
       setMovements((movResult.data as unknown as Movement[]) ?? [])
-      setAvgMepRate(mepAvg)
       setLoading(false)
     }
     load()
   }, [year, month, refreshKey])
 
-  function toDisplay(amount: number, currency: 'ARS' | 'USD'): number {
-    return convert(amount, currency, displayCurrency, avgMepRate) ?? amount
+  // MEP rate for a given date, with carry-forward. Rebuilt only when the series
+  // changes, so the per-movement lookups below stay cheap.
+  const rateAt = useMemo(() => buildRateLookup(mepRates), [mepRates])
+
+  // A budget is a monthly ceiling, not a dated movement, so there is no occurred_on
+  // to look up: convert it with the rate at the end of the month being shown. For the
+  // current month that date is in the future, and carry-forward returns today's rate.
+  const monthEndRate = rateAt(lastDayOfMonth(year, month))
+
+  function toDisplay(amount: number, currency: 'ARS' | 'USD', occurredOn: string): number {
+    return convert(amount, currency, displayCurrency, rateAt(occurredOn)) ?? amount
   }
 
   const otherUser = profiles.find((p) => p.id !== currentUserId)
@@ -236,7 +228,7 @@ export default function DashboardPage() {
 
   let accumulatedBalance = 0
   for (const m of allSharedMovements) {
-    const val = convert(m.amount, m.currency, displayCurrency, latestMepRate) ?? m.amount
+    const val = convert(m.amount, m.currency, displayCurrency, rateAt(m.occurred_on)) ?? m.amount
     const share = m.scope === 'loan' ? val : val / 2
     if (m.paid_by === currentUserId) accumulatedBalance += share
     else accumulatedBalance -= share
@@ -296,7 +288,7 @@ export default function DashboardPage() {
     .forEach((m) => {
       const name = m.categories?.name ?? 'Sin categoría'
       if (!catMap[name]) catMap[name] = { value: 0, id: m.category_id }
-      catMap[name].value += toDisplay(m.amount, m.currency)
+      catMap[name].value += toDisplay(m.amount, m.currency, m.occurred_on)
     })
 
   const categoryData = Object.entries(catMap)
@@ -306,11 +298,11 @@ export default function DashboardPage() {
   // Monthly totals (excluded categories don't count)
   const totalExpenses = filteredMovements
     .filter((m) => m.kind === 'expense' && !excludedCategories.has(m.categories?.name ?? 'Sin categoría'))
-    .reduce((sum, m) => sum + toDisplay(m.amount, m.currency), 0)
+    .reduce((sum, m) => sum + toDisplay(m.amount, m.currency, m.occurred_on), 0)
 
   const totalIncome = filteredMovements
     .filter((m) => m.kind === 'income')
-    .reduce((sum, m) => sum + toDisplay(m.amount, m.currency), 0)
+    .reduce((sum, m) => sum + toDisplay(m.amount, m.currency, m.occurred_on), 0)
 
   const balance = totalIncome - totalExpenses
 
@@ -515,7 +507,7 @@ export default function DashboardPage() {
                       const color = getCategoryColor(name)
                       const budgetArs = id ? budgetByCatId.get(id) : undefined
                       const budgetInDisplay = budgetArs != null
-                        ? (displayCurrency === 'ARS' ? budgetArs : (avgMepRate ? budgetArs / avgMepRate : null))
+                        ? (displayCurrency === 'ARS' ? budgetArs : (monthEndRate ? budgetArs / monthEndRate : null))
                         : null
                       const exceeded = budgetInDisplay != null && value > budgetInDisplay
                       return (
