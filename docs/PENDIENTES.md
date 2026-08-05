@@ -24,22 +24,27 @@ Quedan dos cosas por confirmar, ninguna bloqueante:
    ```
    Se espera `succeeded` el 2026-08-06 a las 11:00 UTC.
 
-2. **Que el saldo compartido dé bien.** La conversión histórica se deployó pero el
-   dueño todavía no confirmó los números en la app. Qué mirar: en ARS el saldo casi no
-   debería moverse (solo 9 movimientos en USD en toda la base); con el toggle en USD sí
-   debería cambiar bastante en meses viejos. Si en ARS cambian totales de meses que solo
-   tienen gastos en pesos, hay un bug.
+2. **Que el saldo compartido dé bien.** Se encontró y arregló la causa raíz real (el
+   truncamiento de PostgREST en 1000 filas — ver DECISIONS.md), pero el dueño todavía no
+   confirmó los números con el fix deployado. La prueba concreta: borrar o agregar un
+   movimiento `shared` reciente y ver que el saldo se mueva. Antes del fix no se movía ni
+   un centavo.
 
 ---
 
 ## Bug del saldo compartido — historial
 
-Resuelto en tres partes, todas documentadas en DECISIONS.md:
+Resuelto en cuatro partes, todas documentadas en DECISIONS.md. **La causa raíz del
+síntoma reportado fue la cuarta** (truncamiento de PostgREST); las tres primeras eran
+bugs reales pero distintos:
 - **2026-08-04** — el saldo no se actualizaba: faltaba refetch al recuperar foco.
 - **2026-08-05** — cron de cotizaciones roto: faltaba habilitar `pg_net`. Nunca había
   funcionado desde que se creó.
 - **2026-08-05** — sin cotizaciones históricas: backfill de 28.543 filas desde
   ArgentinaDatos, y conversión por movimiento con la cotización de su fecha.
+- **2026-08-05 (causa raíz)** — la query del saldo traía solo 1000 de 1029 movimientos
+  compartidos, truncados en silencio por PostgREST. Los más nuevos nunca entraban en la
+  suma. Arreglado con `fetchAllRows()` en las cinco queries no acotadas del proyecto.
 
 Descartado durante la investigación, **no re-litigar**: no era React/remount, ni el
 service worker, ni RLS. La fórmula del saldo que ignora `kind` es correcta tal como

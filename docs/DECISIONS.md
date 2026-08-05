@@ -5,6 +5,47 @@
 
 ---
 
+### 2026-08-05 — CAUSA RAÍZ del bug del saldo compartido: truncamiento de PostgREST
+**Este es el bug que se reportó originalmente el 2026-08-04.** El cron roto y la falta de
+cotizaciones históricas eran bugs reales, pero no eran *este*.
+
+`DashboardPage` traía los movimientos del saldo acumulado con
+`.select(...).in('scope', ['shared','loan'])`, **sin paginar**. El hogar tiene 1029
+movimientos `shared`/`loan` y PostgREST corta toda respuesta en `max_rows` (1000) y
+**trunca sin devolver error**. Como la query no tenía `ORDER BY`, Postgres devolvía las
+filas en orden físico — las más viejas primero — así que las ~29 más nuevas quedaban
+sistemáticamente afuera de la suma.
+
+Eso explica el síntoma exacto que se reportó: *"el saldo no cambia al agregar ni al
+eliminar movimientos, ni con hard refresh"*. Todo lo cargado recientemente caía fuera de
+la ventana. Se confirmó borrando un movimiento `shared` del 03/08: desapareció de la base
+y el saldo no se movió **ni un centavo** — un cero exacto, no un error de redondeo.
+
+Fix: helper `fetchAllRows()` en `src/lib/supabase.ts`, que pagina de a 1000 y **tira
+error si una página falla** en vez de devolver un resultado corto. Se aplicó a las cinco
+queries no acotadas que tenían la misma trampa:
+- `DashboardPage` — saldo acumulado, en sus **tres** copias (montaje, refetch al recuperar
+  foco, y post-liquidación). Las tres se unificaron en una sola función
+  `fetchSharedMovements()`: tener tres copias fue justamente lo que permitió que una
+  quedara desincronizada y perdiera `occurred_on`.
+- `MovementsPage` — la planilla no mostraba los ~38 movimientos más viejos.
+- `SettingsPage` — el export CSV cortaba en 1000 filas. Un export incompleto que *parece*
+  completo es peor que uno que falla.
+
+**Toda query paginada lleva `ORDER BY` determinístico.** Sin orden explícito, Postgres no
+garantiza que la página 2 no repita o saltee filas de la página 1.
+
+**Regla para el futuro:** cualquier query sobre una tabla que pueda crecer sin techo
+(`movements`, `fx_rates`) va con `fetchAllRows()`. Un `.select()` pelado sobre una tabla
+sin límite es un bug esperando a que la tabla pase las 1000 filas.
+
+También se arregló el borrado de movimientos (`MovementFormPage`), que no verificaba nada:
+un delete bloqueado por RLS devuelve éxito con cero filas y sin error, y el código navegaba
+de vuelta como si hubiera funcionado. Ahora usa `.select()` y avisa si no borró nada. No
+fue la causa de este bug, pero es la misma clase de falla silenciosa.
+
+---
+
 ### 2026-08-05 — Importador CSV: `paid_by` es siempre quien importa, por diseño
 `PENDIENTES.md` tenía anotado como bug que `ImportPage.tsx` asigna siempre
 `paid_by = currentUserId`. **La nota estaba mal planteada.** El CSV está escrito desde

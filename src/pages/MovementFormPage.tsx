@@ -228,8 +228,20 @@ export default function MovementFormPage() {
 
   async function handleDelete() {
     if (!window.confirm('¿Eliminar este movimiento?')) return
-    const { error: deleteError } = await supabase.from('movements').delete().eq('id', id!)
+    // .select() so we can tell how many rows actually went. A delete blocked by RLS
+    // returns success with zero rows and no error — without this the app would
+    // navigate away as if it had worked.
+    const { data: deleted, error: deleteError } = await supabase
+      .from('movements')
+      .delete()
+      .eq('id', id!)
+      .select('id')
+
     if (deleteError) { setError(deleteError.message); return }
+    if (!deleted || deleted.length === 0) {
+      setError('No se pudo eliminar el movimiento. Puede que ya no exista o que no tengas permiso.')
+      return
+    }
     navigate('/movements')
   }
 
