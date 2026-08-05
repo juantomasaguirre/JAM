@@ -250,6 +250,10 @@ export default function ImportPage() {
               <li><span className="font-medium text-gray-700">tipo</span> — gasto o ingreso</li>
               <li><span className="font-medium text-gray-700">scope</span> — mío, nuestro o tuyo</li>
             </ul>
+            <p className="text-xs text-gray-500 leading-relaxed">
+              Todo lo que importes se registra como <span className="font-medium text-gray-700">pagado por vos</span>.
+              Es para tu propio resumen: si algo lo pagó la otra persona, cargalo a mano.
+            </p>
             <p className="text-xs text-gray-400">
               La categoría se sugiere automáticamente según la descripción. La podés cambiar en la previa.
             </p>

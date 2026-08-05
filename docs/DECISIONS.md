@@ -5,6 +5,62 @@
 
 ---
 
+### 2026-08-05 — Importador CSV: `paid_by` es siempre quien importa, por diseño
+`PENDIENTES.md` tenía anotado como bug que `ImportPage.tsx` asigna siempre
+`paid_by = currentUserId`. **La nota estaba mal planteada.** El CSV está escrito desde
+el punto de vista de quien importa (`mío` → individual, `nuestro` → shared 50/50,
+`tuyo` → loan), así que en el uso normal — importar el resumen bancario propio — el
+`paid_by` es correcto por construcción: todo lo que está en tu resumen lo pagaste vos.
+
+La limitación real es más acotada: no hay forma de expresar "esto lo pagó la otra
+persona". **Decisión del dueño: no se agrega la columna `pagado_por`** — nunca va a
+importar gastos que no sean suyos; si algo lo pagó la otra persona, se carga a mano.
+En su lugar se aclaró en la pantalla de importación que todo se registra como pagado
+por quien importa. **Motivo:** agregar la columna es maquinaria y validación extra para
+un caso de uso que el dueño descartó explícitamente.
+
+---
+
+### 2026-08-05 — Conversión histórica por movimiento, y qué pantallas NO la usan
+Se implementó la regla `fx_rate(D, movement.occurred_on)` con carry-forward que
+`DATA_MODEL.md` especificaba desde el principio pero que **no estaba implementada en
+ninguna pantalla**. Helpers nuevos en `src/lib/fx.ts`: `buildRateLookup()` (búsqueda
+binaria sobre la serie ordenada) y `fetchMepRates()`.
+
+Qué usa cada pantalla, y por qué:
+- **Cotización del día del movimiento:** saldo acumulado y vista mensual del
+  `DashboardPage`, y `CategoryEvolutionPage`. Antes usaban, respectivamente, la última
+  cotización y un promedio mensual.
+- **Cotización de hoy (sin cambios, es lo correcto):** `FinancesPage`,
+  `PortfolioAssetPage` y la alerta de presupuesto de `MovementFormPage`. Responden
+  "cuánto vale esto ahora", no "cuánto valía cuando ocurrió".
+- **Presupuestos:** son un techo mensual sin `occurred_on`, así que convierten con la
+  cotización del último día del mes mostrado. Para el mes en curso esa fecha es futura
+  y el carry-forward devuelve la de hoy.
+
+**Trampa encontrada, importante para el futuro:** PostgREST corta toda respuesta en
+`max_rows` (1000) y **trunca sin devolver error**. La serie MEP tiene ~2800 filas, así
+que pedirla de una sola vez descartaba los años más viejos en silencio. `fetchMepRates()`
+pagina explícitamente y **tira error si una página falla** en vez de devolver una serie
+corta: un read parcial es indistinguible de "no hay cotización para esas fechas".
+
+**Aviso en la UI:** cuando un movimiento no tiene cotización para su fecha, el código
+cae a `?? m.amount` y suma sin convertir. Eso se mantiene (no se oculta el número), pero
+ahora las tres pantallas muestran una advertencia diciendo cuántos movimientos están en
+esa situación y que el total mezcla ARS y USD. Con el backfill hecho no se dispara con
+los datos actuales; es red de seguridad para cuando el cron falle o aparezca un
+movimiento anterior a 2018.
+
+**Tensión conocida, aceptada:** el saldo compartido responde "cuánto te debo hoy", y
+convertir con cotizaciones históricas hace que un gasto de 2020 y uno de 2026 se sumen
+en unidades distintas. Es lo correcto contablemente y es lo que pidió el dueño. En la
+práctica pesa poco porque liquidan seguido con "Saldar deuda", así que el saldo abierto
+abarca días o semanas, no años.
+
+Se eliminó `getMonthlyAvgMep()`: sin llamadores tras el cambio.
+
+---
+
 ### 2026-08-05 — Backfill histórico de `fx_rates` desde ArgentinaDatos
 Se hizo el backfill que `DATA_MODEL.md` dejaba previsto como "opcional": **28.543 filas**,
 las 7 cotizaciones completas desde el inicio de cada serie hasta 2026-08-04. Implementado
