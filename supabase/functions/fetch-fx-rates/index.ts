@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { getSecretKey } from '../_shared/keys.ts'
 
 // Maps DolarAPI "casa" field to our dollar_type values
 const CASA_MAP: Record<string, string> = {
@@ -14,7 +15,7 @@ const CASA_MAP: Record<string, string> = {
 Deno.serve(async () => {
   const supabase = createClient(
     Deno.env.get('SUPABASE_URL') ?? '',
-    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    getSecretKey(),
   )
 
   const res = await fetch('https://dolarapi.com/v1/dolares')

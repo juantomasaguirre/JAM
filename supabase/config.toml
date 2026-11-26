@@ -411,3 +411,16 @@ s3_secret_key = "env(S3_SECRET_KEY)"
 # declarative_schema_path = "./database"
 # JSON string passed through to pg-delta SQL formatting.
 # format_options = "{\"keywordCase\":\"upper\",\"indent\":2,\"maxWidth\":80,\"commaStyle\":\"trailing\"}"
+
+# The gateway's JWT check only understands legacy keys, and it accepted the public anon
+# key anyway. These functions are called by cron or by hand with the secret key in the
+# `apikey` header, and check it themselves (see functions/_shared/keys.ts).
+# fetch-fx-rates is intentionally public: it only writes public market data.
+[functions.fetch-fx-rates]
+verify_jwt = false
+
+[functions.send-payment-reminders]
+verify_jwt = false
+
+[functions.backfill-fx-rates]
+verify_jwt = false

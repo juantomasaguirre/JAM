@@ -1,9 +1,10 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import webpush from 'npm:web-push@3'
+import { getSecretKey, hasSecretKey } from '../_shared/keys.ts'
 
 const supabase = createClient(
   Deno.env.get('SUPABASE_URL')!,
-  Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
+  getSecretKey(),
 )
 
 webpush.setVapidDetails(
@@ -21,7 +22,9 @@ function effectiveDueDay(dueDay: number, year: number, month: number): number {
   return Math.min(dueDay, lastDayOfMonth(year, month))
 }
 
-Deno.serve(async () => {
+Deno.serve(async (req) => {
+  if (!hasSecretKey(req)) return new Response('Unauthorized', { status: 401 })
+
   const now = new Date()
 
   const todayYear = now.getUTCFullYear()

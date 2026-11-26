@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { getSecretKey, hasSecretKey } from '../_shared/keys.ts'
 
 // One-off backfill of historical exchange rates from ArgentinaDatos.
 //
@@ -23,9 +24,11 @@ const BATCH_SIZE = 1000
 type Quote = { casa: string; compra: number | null; venta: number | null; fecha: string }
 
 Deno.serve(async (req) => {
+  if (!hasSecretKey(req)) return new Response('Unauthorized', { status: 401 })
+
   const supabase = createClient(
     Deno.env.get('SUPABASE_URL') ?? '',
-    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    getSecretKey(),
   )
 
   // Optional {"casas": ["bolsa", ...]} body narrows the run, so a single type can be
