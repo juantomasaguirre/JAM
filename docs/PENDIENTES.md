@@ -14,10 +14,10 @@ en DECISIONS.md (2026-11-26).
 
 - [x] **Fase A — backend.** Las 4 Edge Functions usan `SUPABASE_SECRET_KEYS`; el cron de
   recordatorios manda la secret key (Vault `secret_api_key`) en el header `apikey`.
-- [ ] **Fase B — frontend.** `VITE_SUPABASE_ANON_KEY` → `VITE_SUPABASE_PUBLISHABLE_KEY`
+- [x] **Fase B — frontend.** `VITE_SUPABASE_ANON_KEY` → `VITE_SUPABASE_PUBLISHABLE_KEY`
   en `src/lib/supabase.ts`, `.env`, `.env.production`, `.env.example` y el keepalive.
-  Revisar si Cloudflare Pages tiene la variable vieja seteada. Probar login local antes
-  de pushear, y después en producción (incluida una alerta de presupuesto).
+  Probado directo en producción por decisión del dueño (sin prueba local). Pendiente:
+  revisar si Cloudflare Pages tiene `VITE_SUPABASE_ANON_KEY` seteada y borrarla.
 - [ ] **Fase C — apagar legacy.** Después de unos días OK (y del recordatorio del 2/12):
   abrir la PWA en los dos celulares para que no quede un bundle viejo en caché,
   desactivar las legacy en el dashboard (reversible) y borrar de Vault el secreto
