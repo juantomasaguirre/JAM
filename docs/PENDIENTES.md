@@ -9,18 +9,19 @@
 
 ## Migrar a las API keys nuevas de Supabase — ANTES de "early 2027"
 
-El dashboard avisa: *"Legacy API keys will be retired in early 2027"*. Las legacy son
-la `anon` y la `service_role` (JWT que empiezan con `eyJ`). Hay que pasar a
-`sb_publishable_...` y `sb_secret_...`. Qué depende hoy de las legacy:
-- **Frontend:** `VITE_SUPABASE_ANON_KEY` en `.env`, `.env.production` y las variables
-  de Cloudflare Pages. Si se retira sin migrar, **la app deja de andar entera**.
-- **Keepalive:** lee la anon key de `.env.production`.
-- **Cron de recordatorios:** el secreto `service_role_key` en Vault. Ojo: `sb_secret_` no
-  es un JWT, así que el gateway con verificación de JWT lo va a rechazar. Probablemente
-  haya que deployar `send-payment-reminders` con `--no-verify-jwt` y validar la clave
-  adentro de la función. Revisar la documentación de Supabase en el momento.
-- **Edge Functions:** usan `SUPABASE_SERVICE_ROLE_KEY`, que inyecta Supabase. Verificar
-  qué hace Supabase con esa variable cuando se retiren las legacy.
+El dashboard avisa: *"Legacy API keys will be retired in early 2027"*. Plan y motivos
+en DECISIONS.md (2026-11-26).
+
+- [x] **Fase A — backend.** Las 4 Edge Functions usan `SUPABASE_SECRET_KEYS`; el cron de
+  recordatorios manda la secret key (Vault `secret_api_key`) en el header `apikey`.
+- [ ] **Fase B — frontend.** `VITE_SUPABASE_ANON_KEY` → `VITE_SUPABASE_PUBLISHABLE_KEY`
+  en `src/lib/supabase.ts`, `.env`, `.env.production`, `.env.example` y el keepalive.
+  Revisar si Cloudflare Pages tiene la variable vieja seteada. Probar login local antes
+  de pushear, y después en producción (incluida una alerta de presupuesto).
+- [ ] **Fase C — apagar legacy.** Después de unos días OK (y del recordatorio del 2/12):
+  abrir la PWA en los dos celulares para que no quede un bundle viejo en caché,
+  desactivar las legacy en el dashboard (reversible) y borrar de Vault el secreto
+  `service_role_key`.
 
 ---
 

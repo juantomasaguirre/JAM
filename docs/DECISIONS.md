@@ -5,6 +5,29 @@
 
 ---
 
+### 2026-11-26 — Migración a las API keys nuevas (publishable / secret)
+Supabase retira `anon` y `service_role` en early 2027. Se migra en tres fases para que
+la app no se corte nunca: las legacy y las nuevas conviven hasta que el dueño apaga las
+legacy a mano al final (es reversible). Seguimiento en PENDIENTES.md.
+
+Decisiones de la Fase A (backend):
+- **Las funciones leen `SUPABASE_SECRET_KEYS['default']`**, vía helper compartido
+  `supabase/functions/_shared/keys.ts`. `SUPABASE_SERVICE_ROLE_KEY` contiene la legacy y
+  deja de servir al apagarla.
+- **`verify_jwt = false` para `send-payment-reminders` y `backfill-fx-rates`, con
+  validación de la secret key en código** (header `apikey`). Las keys nuevas no son JWT,
+  así que el gateway no puede validarlas. Además, el `verify_jwt` de antes aceptaba
+  la anon key pública: cualquiera podía disparar recordatorios o el backfill. Ahora
+  responden 401 a la anon key (verificado).
+- **`send-budget-alert` mantiene `verify_jwt`:** la llama el frontend con la sesión del
+  usuario, que sigue siendo un JWT, y además valida al usuario en el código.
+- **La config de `verify_jwt` vive en `config.toml`**, no solo en flags de deploy que no
+  quedan escritos en ningún lado.
+- **Fuera de alcance:** migrar a JWT signing keys (cómo se firman las sesiones). Es
+  aparte y opcional; el retiro de las legacy no lo exige.
+
+---
+
 ### 2026-11-26 — Recordatorios de pago rotos desde siempre; la clave pasa a Vault
 El cron `send-payment-reminders-daily` recibía **401 Invalid JWT** en cada corrida. Lo
 habían creado a mano (no estaba en ninguna migración) pegando la service_role key
