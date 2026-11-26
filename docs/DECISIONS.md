@@ -5,6 +5,35 @@
 
 ---
 
+### 2026-11-26 — Recordatorios de pago rotos desde siempre; la clave pasa a Vault
+El cron `send-payment-reminders-daily` recibía **401 Invalid JWT** en cada corrida. Lo
+habían creado a mano (no estaba en ninguna migración) pegando la service_role key
+*adentro* del placeholder: `Bearer <eyJ...SERVICE_ROLE_KEY>`. Los `< >` y el sufijo
+dejaban el JWT inválido. Casi seguro nunca mandó una notificación.
+
+Misma trampa que el `pg_net` de agosto: **`cron.job_run_details` dice `succeeded` aunque
+la función falle**, porque `net.http_post()` solo encola el pedido. La respuesta real
+está en `net._http_response`, que se borra a las pocas horas.
+
+Decisión del dueño (opción A, contra la B de solo corregir el header): la clave vive en
+**Supabase Vault** (`service_role_key`) y el cron la lee en cada corrida. **Motivo:** la
+versión anterior guardaba la service_role en texto plano en `cron.job` y fuera de toda
+migración. Ahora el cron está versionado (`20261126000001`) y el secreto cifrado. El
+secreto se carga desde el dashboard, nunca en una migración, para que no llegue a git;
+la migración falla con un mensaje claro si falta, en vez de crear un cron roto.
+
+En la misma tanda:
+- `fetch-fx-rates-daily`: timeout de pg_net de 5 s a 30 s (`20261126000002`). Solo
+  limpia logs; la función ya escribía bien aunque pg_net registrara timeout.
+- **Keepalive de GitHub Actions:** siempre daba verde por un `|| true`, y pegaba sin
+  apikey (401). Ahora hace una query real por PostgREST con la anon key y usa `--fail`,
+  así que si Supabase se cae o se pausa, el job se pone en rojo.
+
+**Regla:** todo cron que llame a una Edge Function se verifica mirando el `status_code`
+en `net._http_response`, no el `status` del cron.
+
+---
+
 ### 2026-08-05 — CAUSA RAÍZ del bug del saldo compartido: truncamiento de PostgREST
 **Este es el bug que se reportó originalmente el 2026-08-04.** El cron roto y la falta de
 cotizaciones históricas eran bugs reales, pero no eran *este*.
