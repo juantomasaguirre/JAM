@@ -11,9 +11,16 @@ jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
-      - name: Ping Supabase REST API
+      - uses: actions/checkout@v4
+
+      # Queries a table through PostgREST so the ping is real database activity, not just
+      # an auth health check. RLS returns [] to anon, which is fine: the query still runs.
+      # --fail makes the job go red on any non-2xx, so a paused or broken project is
+      # visible in GitHub instead of hidden behind a green check.
+      - name: Query Supabase through the REST API
         run: |
-          curl -s \
-            -o /dev/null \
-            -w "HTTP status: %{http_code}\n" \
-            "https://fwzzsnczcoztadfvksft.supabase.co/auth/v1/health" || true
+          ANON_KEY=$(grep -E '^VITE_SUPABASE_ANON_KEY=' .env.production | cut -d= -f2- | tr -d '"\r')
+          curl -sS --fail \
+            -w "\nHTTP status: %{http_code}\n" \
+            -H "apikey: $ANON_KEY" \
+            "https://fwzzsnczcoztadfvksft.supabase.co/rest/v1/fx_rates?select=id&limit=1"
