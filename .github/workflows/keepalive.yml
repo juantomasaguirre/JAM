@@ -19,8 +19,8 @@ jobs:
       # visible in GitHub instead of hidden behind a green check.
       - name: Query Supabase through the REST API
         run: |
-          ANON_KEY=$(grep -E '^VITE_SUPABASE_ANON_KEY=' .env.production | cut -d= -f2- | tr -d '"\r')
+          PUBLISHABLE_KEY=$(grep -E '^VITE_SUPABASE_PUBLISHABLE_KEY=' .env.production | cut -d= -f2- | tr -d '"\r')
           curl -sS --fail \
             -w "\nHTTP status: %{http_code}\n" \
-            -H "apikey: $ANON_KEY" \
+            -H "apikey: $PUBLISHABLE_KEY" \
             "https://fwzzsnczcoztadfvksft.supabase.co/rest/v1/fx_rates?select=id&limit=1"
