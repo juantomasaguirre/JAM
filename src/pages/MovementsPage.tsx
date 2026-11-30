@@ -58,6 +58,11 @@ function formatDate(dateStr: string): string {
   return date.toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
 }
 
+// Lowercase and strip accents so "dietetica" matches "Dietética".
+function normalize(text: string): string {
+  return text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+}
+
 function formatAmount(amount: number, currency: 'ARS' | 'USD'): string {
   const num = new Intl.NumberFormat('es-AR', {
     minimumFractionDigits: 0,
@@ -95,6 +100,7 @@ export default function MovementsPage() {
   const [filterFrom, setFilterFrom] = useState(searchParams.get('from') ?? '')
   const [filterTo, setFilterTo] = useState(searchParams.get('to') ?? '')
   const [filterUser, setFilterUser] = useState('')
+  const [filterText, setFilterText] = useState('')
   const [showFilters, setShowFilters] = useState(
     Boolean(searchParams.get('category') || searchParams.get('from') || searchParams.get('to'))
   )
@@ -105,6 +111,7 @@ export default function MovementsPage() {
     filterFrom !== '',
     filterTo !== '',
     filterUser !== '',
+    filterText.trim() !== '',
   ].filter(Boolean).length
 
   useEffect(() => {
@@ -151,9 +158,17 @@ export default function MovementsPage() {
     setFilterFrom('')
     setFilterTo('')
     setFilterUser('')
+    setFilterText('')
   }
 
+  // Every word must appear, in any order: "puerta cuota" matches "Puerta 2da cuota".
+  const searchWords = normalize(filterText).split(/\s+/).filter(Boolean)
+
   const filtered = movements.filter((m) => {
+    if (searchWords.length > 0) {
+      const desc = normalize(m.description ?? '')
+      if (!searchWords.every((w) => desc.includes(w))) return false
+    }
     if (filterCategory && m.category_id !== filterCategory) return false
     if (filterCurrency !== 'all' && m.currency !== filterCurrency) return false
     if (filterFrom && m.occurred_on < filterFrom) return false
@@ -210,6 +225,14 @@ export default function MovementsPage() {
       {/* Filter panel */}
       {showFilters && (
         <div className="bg-card border-b border-border px-4 py-3 space-y-3">
+          <input
+            type="search"
+            value={filterText}
+            onChange={(e) => setFilterText(e.target.value)}
+            placeholder="Buscar en la descripción…"
+            className="w-full border border-border rounded-xl px-3 py-2 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-primary bg-card"
+          />
+
           <select
             value={filterCategory}
             onChange={(e) => setFilterCategory(e.target.value)}
