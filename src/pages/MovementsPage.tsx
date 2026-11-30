@@ -55,7 +55,7 @@ function formatDate(dateStr: string): string {
   if (dateStr === today) return 'Hoy'
   if (dateStr === yesterday) return 'Ayer'
   const date = new Date(dateStr + 'T12:00:00')
-  return date.toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long' })
+  return date.toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
 }
 
 function formatAmount(amount: number, currency: 'ARS' | 'USD'): string {
