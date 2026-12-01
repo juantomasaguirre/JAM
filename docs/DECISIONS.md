@@ -5,6 +5,42 @@
 
 ---
 
+### 2026-12-01 — Saldo compartido por cierres mensuales
+El saldo pasa a llevarse por mes: al terminar un mes, cualquiera de los dos lo cierra con
+un botón y su saldo queda congelado; el total es la suma de los cierres más lo abierto.
+**Motivo:** pedido del dueño, para que el saldo de meses pasados no pueda cambiar sin que
+se vea. Se le aclaró que esto **no detecta errores de carga** (un gasto mal cargado queda
+congelado mal): lo que da es (1) visibilidad de cambios hacia atrás y (2) la deuda fija
+en pesos.
+
+Decisiones del dueño:
+- **Movimiento con fecha de un mes cerrado:** se permite; la diferencia aparece en el
+  dashboard como "Cambios en meses cerrados" y entra en el próximo cierre. Descartados:
+  bloquear (molesto, se carga tarde seguido) y reabrir el mes.
+- **Cierre manual** con botón y confirmación, no automático: ellos saben cuándo está todo
+  cargado. Olvidarse no rompe nada; el mes sigue abierto.
+- **Arranque:** un único saldo inicial "todo hasta nov 2026" = Juanto debe $ 496.666,42,
+  calculado de los propios movimientos (así el primer ajuste da exactamente cero; usar
+  los 518.129,11 "correctos" habría mostrado un ajuste de 21k para siempre).
+- **"Saldar deuda"** paga el total y queda como movimiento del mes en curso.
+- **La deuda se maneja siempre en ARS.** El toggle USD solo muestra el equivalente al MEP
+  de hoy, como referencia. "Saldar deuda" registra en ARS. Descartado: llevar saldos ARS
+  y USD separados (duplica todo; casi no hay movimientos en USD).
+
+Decisiones técnicas:
+- **La cuenta la hace Postgres** (`balance_summary`, `close_balance_month`), con numeric
+  exacto. El frontend solo muestra. Así la tarjeta y los cierres no pueden diferir.
+- **Ningún cliente escribe `balance_closings`:** solo la función, que calcula el monto.
+  Corregir un cierre es una migración.
+- **Sin cotización, error en vez de número:** reemplaza el fallback `?? m.amount` del
+  dashboard, que sumaba ARS y USD con un aviso.
+
+Esto supera la "tensión conocida" de 2026-08-05 para el saldo: ya no se suman
+cotizaciones de años distintos en un mismo número abierto, porque cada mes se congela en
+pesos al cerrarse.
+
+---
+
 ### 2026-12-01 — Revisión del saldo compartido cerrada: el saldo es correcto
 El dueño sospechaba del saldo. Se revisó con 3 métodos independientes (2026-11-26) y
 luego anclando en la última liquidación real. **Conclusión: la cuenta y los datos están

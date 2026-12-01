@@ -94,6 +94,45 @@ dashboard muestra ese único número: quién le debe a quién y cuánto.
 > Si en el futuro hiciera falta una división desigual (ej. 70/30), se agrega una tabla
 > de splits con una migración. No antes: hoy la regla es 50/50 firme.
 
+### Cierres mensuales del saldo (`balance_closings`)
+
+Desde 2026-12-01 el saldo se lleva **por mes, siempre en ARS**, y lo calcula la base,
+no el frontend. Una fila por mes cerrado:
+
+| columna      | tipo          | notas                                                        |
+|--------------|---------------|--------------------------------------------------------------|
+| id           | uuid PK       |                                                              |
+| household_id | uuid FK       |                                                              |
+| month        | date          | primer día del mes cerrado; único por hogar                  |
+| is_opening   | boolean       | la fila de apertura cubre todo hasta su mes (2026-11)        |
+| debtor_id    | uuid FK null  | quién debe después de ese mes; null solo si da cero          |
+| amount_ars   | NUMERIC(14,2) | siempre ≥ 0 (el sentido lo da `debtor_id`)                   |
+| closed_by    | uuid FK null  | null en la apertura                                          |
+| closed_at    | timestamptz   |                                                              |
+
+RLS: los dos leen; **ningún cliente escribe**. Se escribe solo vía
+`close_balance_month(mes)` (SECURITY DEFINER), que valida que el mes terminó (hora
+Argentina), que sea el siguiente al último cerrado, y calcula el monto así:
+
+```
+cierre(M) = saldo de TODOS los movimientos hasta el fin de M − Σ cierres anteriores
+```
+
+Por eso los cierres suman siempre exactamente lo que dan los movimientos: algo cargado,
+editado o borrado tarde con fecha de un mes cerrado entra como ajuste en el próximo
+cierre. Los meses no se reabren.
+
+Funciones:
+- `shared_balance_ars(hogar, usuario, desde, hasta)`: misma regla que el monto subjetivo
+  (`loan` entero, `shared` mitad, ignora `kind`), USD al MEP del día del movimiento con
+  carry-forward. **Tira error si falta una cotización** en vez de sumar sin convertir.
+- `balance_summary()`: lo que muestra el dashboard, desde el punto de vista de quien
+  llama: `closed_total` + `adjustments` (cambios en meses cerrados) + `open_total`
+  (movimientos posteriores al último cierre) = `total`. SECURITY INVOKER.
+
+"Saldar deuda" registra un `loan` en ARS por el total, con fecha de hoy: cae en el mes
+abierto como cualquier otro movimiento.
+
 ### Monto total vs. monto subjetivo
 
 Términos usados en la UI (planilla de movimientos) para mostrar dos números por

@@ -44,6 +44,11 @@ Lo más frágil del proyecto. Un parser por vez, validando contra archivos reale
   confirmar la carga. Nunca importar a ciegas.
 - Manejar cambios de formato del banco como caso esperado, no excepción rara.
 
+## Trabajo fuera de fase
+
+- ✅ **Saldo compartido por cierres mensuales** (2026-12-01). Pedido del dueño. Ver
+  DECISIONS.md y la sección `balance_closings` de DATA_MODEL.md.
+
 ## Fase 4 — Nice to have (sin compromiso)
 
 - Presupuestos por categoría y alertas.
