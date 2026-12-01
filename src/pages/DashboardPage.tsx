@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { PieChart, Pie, Cell, Tooltip, Legend, ResponsiveContainer } from 'recharts'
-import { supabase, fetchAllRows } from '../lib/supabase'
+import { supabase } from '../lib/supabase'
 import { convert, formatAmount, lastDayOfMonth, fetchMepRates, buildRateLookup, type FxRate } from '../lib/fx'
 import { getCategoryColor } from '../lib/categoryColors'
 import NavBar from '../components/NavBar'
@@ -19,27 +19,55 @@ interface Movement {
   categories: { name: string } | null
 }
 
-interface AccumulatedMovement {
-  id: string
-  scope: 'shared' | 'loan'
-  amount: number
-  currency: 'ARS' | 'USD'
-  occurred_on: string
-  paid_by: string | null
+// All amounts in ARS, from the current user's point of view (positive = they are owed).
+interface BalanceSummary {
+  closed_total: number
+  adjustments: number
+  open_total: number
+  total: number
+  last_closed_month: string
+  next_month_to_close: string
+  can_close: boolean
 }
 
-// Single definition on purpose: this query lives in three places (mount, tab focus,
-// post-settle) and having three copies is how one of them silently drifted out of
-// sync — it kept an older field list and lost occurred_on.
-function fetchSharedMovements(): Promise<AccumulatedMovement[]> {
-  return fetchAllRows<AccumulatedMovement>((from, to) =>
+interface BalanceClosing {
+  id: string
+  month: string
+  is_opening: boolean
+  debtor_id: string | null
+  amount_ars: number
+}
+
+interface SharedBalance {
+  summary: BalanceSummary
+  closings: BalanceClosing[]
+}
+
+// Single definition on purpose: the balance reloads on mount, on tab focus and after
+// settling or closing a month. The arithmetic lives in the database
+// (balance_summary / close_balance_month) so the frozen closings and what the screen
+// shows can never drift apart.
+async function fetchSharedBalance(): Promise<SharedBalance> {
+  const [summaryResult, closingsResult] = await Promise.all([
+    supabase.rpc('balance_summary'),
     supabase
-      .from('movements')
-      .select('id, scope, amount, currency, occurred_on, paid_by')
-      .in('scope', ['shared', 'loan'])
-      .order('id', { ascending: true })
-      .range(from, to),
-  )
+      .from('balance_closings')
+      .select('id, month, is_opening, debtor_id, amount_ars')
+      .order('month', { ascending: false }),
+  ])
+  if (summaryResult.error) throw summaryResult.error
+  if (closingsResult.error) throw closingsResult.error
+  const s = (summaryResult.data as BalanceSummary[])[0]
+  return {
+    summary: {
+      ...s,
+      closed_total: Number(s.closed_total),
+      adjustments: Number(s.adjustments),
+      open_total: Number(s.open_total),
+      total: Number(s.total),
+    },
+    closings: (closingsResult.data as BalanceClosing[]).map((c) => ({ ...c, amount_ars: Number(c.amount_ars) })),
+  }
 }
 
 interface Profile {
@@ -49,6 +77,11 @@ interface Profile {
 
 const MONTH_NAMES = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic']
 
+// '2026-12-01' → 'Dic 2026'
+function monthLabel(isoDate: string): string {
+  const [y, m] = isoDate.split('-').map(Number)
+  return `${MONTH_NAMES[m - 1]} ${y}`
+}
 
 function localToday(): string {
   const d = new Date()
@@ -95,8 +128,11 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true)
   const [refreshKey, setRefreshKey] = useState(0)
 
-  // Accumulated balance data (loaded once, refreshed after settlement)
-  const [allSharedMovements, setAllSharedMovements] = useState<AccumulatedMovement[]>([])
+  // Shared balance (reloaded on focus, after settling and after closing a month)
+  const [sharedBalance, setSharedBalance] = useState<SharedBalance | null>(null)
+  const [balanceError, setBalanceError] = useState('')
+  const [closingMonth, setClosingMonth] = useState(false)
+  const [confirmClose, setConfirmClose] = useState(false)
   const [mepRates, setMepRates] = useState<FxRate[]>([])
   const [liquidacionesIds, setLiquidacionesIds] = useState<{ expense: string | null; income: string | null }>({ expense: null, income: null })
   const [profiles, setProfiles] = useState<Profile[]>([])
@@ -110,10 +146,24 @@ export default function DashboardPage() {
   const [dashInvestments, setDashInvestments] = useState<{ current_value: number; currency: string }[]>([])
   const [budgetByCatId, setBudgetByCatId] = useState<Map<string, number>>(new Map())
 
+  const loadBalance = useCallback(async () => {
+    try {
+      setSharedBalance(await fetchSharedBalance())
+      setBalanceError('')
+    } catch (err) {
+      console.error('Shared balance load failed', err)
+      // The database refuses to compute with a missing rate; show its reason as-is.
+      setBalanceError((err as { message?: string }).message ?? 'No se pudo calcular el saldo.')
+    }
+  }, [])
+
+  useEffect(() => {
+    loadBalance()
+  }, [loadBalance])
+
   useEffect(() => {
     async function loadAccumulated() {
-      const [shared, rates, catsResult, profilesResult, userResult, debtsResult, installmentsResult, investmentsResult, budgetsResult] = await Promise.all([
-        fetchSharedMovements(),
+      const [rates, catsResult, profilesResult, userResult, debtsResult, installmentsResult, investmentsResult, budgetsResult] = await Promise.all([
         // Whole MEP series, not just the latest rate: every movement converts with
         // the rate of its own occurred_on. Also serves the monthly view below.
         fetchMepRates(),
@@ -129,7 +179,6 @@ export default function DashboardPage() {
         supabase.from('category_budgets').select('category_id, monthly_limit'),
       ])
 
-      setAllSharedMovements(shared)
       setMepRates(rates)
 
       const expCat = catsResult.data?.find((c: { kind: string }) => c.kind === 'expense')
@@ -165,23 +214,21 @@ export default function DashboardPage() {
   // movement) without this component remounting — refetch it whenever the tab
   // regains focus, not just once at mount.
   useEffect(() => {
-    function refetchSharedMovements() {
-      fetchSharedMovements()
-        .then(setAllSharedMovements)
-        .catch((err) => console.error('Shared balance refetch failed', err))
+    function handleFocus() {
+      loadBalance()
     }
 
     function handleVisibility() {
-      if (document.visibilityState === 'visible') refetchSharedMovements()
+      if (document.visibilityState === 'visible') loadBalance()
     }
 
-    window.addEventListener('focus', refetchSharedMovements)
+    window.addEventListener('focus', handleFocus)
     document.addEventListener('visibilitychange', handleVisibility)
     return () => {
-      window.removeEventListener('focus', refetchSharedMovements)
+      window.removeEventListener('focus', handleFocus)
       document.removeEventListener('visibilitychange', handleVisibility)
     }
-  }, [])
+  }, [loadBalance])
 
   useEffect(() => {
     async function load() {
@@ -240,21 +287,38 @@ export default function DashboardPage() {
   const dashInvUsd = dashInvestments.filter((i) => i.currency === 'USD').reduce((s, i) => s + i.current_value, 0)
   const hasFinanceData = activeDebtCount > 0 || dashMonthlyArs > 0 || dashMonthlyUsd > 0 || dashInvArs > 0 || dashInvUsd > 0
 
-  let accumulatedBalance = 0
-  for (const m of allSharedMovements) {
-    const val = convert(m.amount, m.currency, displayCurrency, rateAt(m.occurred_on)) ?? m.amount
-    const share = m.scope === 'loan' ? val : val / 2
-    if (m.paid_by === currentUserId) accumulatedBalance += share
-    else accumulatedBalance -= share
+  // The debt is always handled in ARS (decision 2026-12-01); USD is only a reference
+  // at today's MEP, answering "how much is this in dollars now".
+  const totalBalance = sharedBalance?.summary.total ?? 0
+  const todayRate = rateAt(localToday())
+
+  function describeBalance(value: number): string {
+    if (Math.abs(value) < 0.005) return formatAmount(0, 'ARS')
+    return value > 0
+      ? `${formatAmount(value, 'ARS')} a tu favor`
+      : `${formatAmount(value, 'ARS')} a favor de ${otherUser?.display_name ?? 'la otra persona'}`
+  }
+
+  async function handleCloseMonth() {
+    if (!sharedBalance || closingMonth) return
+    setClosingMonth(true)
+    setSettleError('')
+    const { error } = await supabase.rpc('close_balance_month', {
+      p_month: sharedBalance.summary.next_month_to_close,
+    })
+    if (error) setSettleError(error.message)
+    setConfirmClose(false)
+    await loadBalance()
+    setClosingMonth(false)
   }
 
   async function handleSettle() {
-    if (settling || Math.abs(accumulatedBalance) < 1 || !householdId || !otherUser) return
+    if (settling || Math.abs(totalBalance) < 1 || !householdId || !otherUser) return
     setSettling(true)
     setSettleError('')
 
-    const isOwing = accumulatedBalance < 0
-    const absBalance = Math.abs(accumulatedBalance)
+    const isOwing = totalBalance < 0
+    const absBalance = Math.abs(totalBalance)
     const settlePaidBy = isOwing ? currentUserId : otherUser.id
     const settleKind: 'expense' | 'income' = isOwing ? 'expense' : 'income'
     const settleCategoryId = isOwing ? liquidacionesIds.expense : liquidacionesIds.income
@@ -268,7 +332,7 @@ export default function DashboardPage() {
       category_id: settleCategoryId,
       description: 'Saldo de deuda',
       amount: Math.round(absBalance * 100) / 100,
-      currency: displayCurrency,
+      currency: 'ARS',
       occurred_on: localToday(),
       paid_by: settlePaidBy,
     })
@@ -279,13 +343,7 @@ export default function DashboardPage() {
       return
     }
 
-    try {
-      setAllSharedMovements(await fetchSharedMovements())
-    } catch (err) {
-      setSettleError('El movimiento se registró, pero no se pudo recargar el saldo.')
-      console.error('Shared balance refetch after settle failed', err)
-    }
-
+    await loadBalance()
     setRefreshKey((k) => k + 1)
     setSettling(false)
   }
@@ -322,7 +380,6 @@ export default function DashboardPage() {
   const balance = totalIncome - totalExpenses
 
   const monthlyUnconverted = filteredMovements.filter(missingRate).length
-  const sharedUnconverted = allSharedMovements.filter(missingRate).length
 
   const maxCatValue = categoryData[0]?.value || 1
 
@@ -347,53 +404,119 @@ export default function DashboardPage() {
           <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-2">
             Saldo compartido
           </p>
-          {allLoading ? (
-            <p className="text-sm text-gray-400">Cargando…</p>
-          ) : Math.abs(accumulatedBalance) < 1 ? (
-            <p className="text-sm text-gray-600 font-medium">Están al día ✓</p>
-          ) : accumulatedBalance > 0 ? (
-            <div className="space-y-3">
-              <p className="text-sm text-gray-900">
-                <span className="font-semibold">{otherUser?.display_name}</span>
-                {' te debe '}
-                <span className="font-bold text-green-600">
-                  {formatAmount(accumulatedBalance, displayCurrency)}
-                </span>
-              </p>
-              <button
-                onClick={handleSettle}
-                disabled={settling}
-                className="w-full bg-green-600 text-white py-2.5 rounded-xl text-sm font-semibold disabled:opacity-50 active:opacity-80 transition-opacity"
-              >
-                {settling ? 'Registrando…' : 'Saldar deuda'}
-              </button>
-            </div>
+          {sharedBalance === null || allLoading ? (
+            balanceError ? (
+              <p className="text-xs text-negative">⚠ {balanceError}</p>
+            ) : (
+              <p className="text-sm text-gray-400">Cargando…</p>
+            )
           ) : (
             <div className="space-y-3">
-              <p className="text-sm text-gray-900">
-                {'Le debés '}
-                <span className="font-bold text-negative">
-                  {formatAmount(Math.abs(accumulatedBalance), displayCurrency)}
-                </span>
-                {' a '}
-                <span className="font-semibold">{otherUser?.display_name}</span>
-              </p>
-              <button
-                onClick={handleSettle}
-                disabled={settling}
-                className="w-full bg-negative text-white py-2.5 rounded-xl text-sm font-semibold disabled:opacity-50 active:opacity-80 transition-opacity"
-              >
-                {settling ? 'Registrando…' : 'Saldar deuda'}
-              </button>
+              {Math.abs(totalBalance) < 1 ? (
+                <p className="text-sm text-gray-600 font-medium">Están al día ✓</p>
+              ) : totalBalance > 0 ? (
+                <p className="text-sm text-gray-900">
+                  <span className="font-semibold">{otherUser?.display_name}</span>
+                  {' te debe '}
+                  <span className="font-bold text-green-600">{formatAmount(totalBalance, 'ARS')}</span>
+                </p>
+              ) : (
+                <p className="text-sm text-gray-900">
+                  {'Le debés '}
+                  <span className="font-bold text-negative">{formatAmount(totalBalance, 'ARS')}</span>
+                  {' a '}
+                  <span className="font-semibold">{otherUser?.display_name}</span>
+                </p>
+              )}
+              {displayCurrency === 'USD' && Math.abs(totalBalance) >= 1 && (
+                <p className="text-xs text-gray-400">
+                  {todayRate
+                    ? `≈ ${formatAmount(totalBalance / todayRate, 'USD')} al MEP de hoy`
+                    : 'Sin cotización MEP de hoy para mostrarlo en USD'}
+                </p>
+              )}
+
+              <div className="border-t border-sand pt-2 space-y-1 text-xs text-gray-500">
+                <div className="flex justify-between gap-2">
+                  <span>Meses cerrados</span>
+                  <span>{describeBalance(sharedBalance.summary.closed_total)}</span>
+                </div>
+                {Math.abs(sharedBalance.summary.adjustments) >= 0.005 && (
+                  <div className="flex justify-between gap-2 text-amber-700">
+                    <span>⚠ Cambios en meses cerrados</span>
+                    <span>{describeBalance(sharedBalance.summary.adjustments)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between gap-2">
+                  <span>Sin cerrar (desde {monthLabel(sharedBalance.summary.next_month_to_close)})</span>
+                  <span>{describeBalance(sharedBalance.summary.open_total)}</span>
+                </div>
+                {Math.abs(sharedBalance.summary.adjustments) >= 0.005 && (
+                  <p className="text-amber-700">
+                    Se cargó, editó o borró algo con fecha de un mes ya cerrado. Entra en el próximo cierre.
+                  </p>
+                )}
+              </div>
+
+              {Math.abs(totalBalance) >= 1 && (
+                <button
+                  onClick={handleSettle}
+                  disabled={settling}
+                  className={`w-full ${totalBalance > 0 ? 'bg-green-600' : 'bg-negative'} text-white py-2.5 rounded-xl text-sm font-semibold disabled:opacity-50 active:opacity-80 transition-opacity`}
+                >
+                  {settling ? 'Registrando…' : 'Saldar deuda'}
+                </button>
+              )}
+
+              {sharedBalance.summary.can_close && (
+                confirmClose ? (
+                  <div className="space-y-2">
+                    <p className="text-xs text-gray-600">
+                      ¿Cerrar {monthLabel(sharedBalance.summary.next_month_to_close)}? Su saldo queda congelado y no se
+                      puede reabrir. Lo que se cargue después con fecha de ese mes entra en el cierre siguiente.
+                    </p>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => setConfirmClose(false)}
+                        disabled={closingMonth}
+                        className="flex-1 border border-sand text-gray-600 py-2 rounded-xl text-sm font-medium disabled:opacity-50"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        onClick={handleCloseMonth}
+                        disabled={closingMonth}
+                        className="flex-1 bg-primary text-white py-2 rounded-xl text-sm font-semibold disabled:opacity-50"
+                      >
+                        {closingMonth ? 'Cerrando…' : 'Confirmar'}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    onClick={() => setConfirmClose(true)}
+                    className="w-full border border-primary text-primary py-2 rounded-xl text-sm font-medium"
+                  >
+                    Cerrar {monthLabel(sharedBalance.summary.next_month_to_close)}
+                  </button>
+                )
+              )}
+
+              <details className="text-xs">
+                <summary className="text-primary font-medium cursor-pointer">Historial de cierres</summary>
+                <ul className="mt-2 space-y-1 text-gray-500">
+                  {sharedBalance.closings.map((c) => (
+                    <li key={c.id} className="flex justify-between gap-2">
+                      <span>{c.is_opening ? `Saldo inicial (hasta ${monthLabel(c.month)})` : monthLabel(c.month)}</span>
+                      <span>{describeBalance(c.debtor_id === currentUserId ? -c.amount_ars : c.amount_ars)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
             </div>
           )}
-          {!allLoading && sharedUnconverted > 0 && (
-            <p className="text-xs text-amber-700 mt-2">
-              ⚠ {sharedUnconverted === 1
-                ? 'Un movimiento compartido no tiene cotización para su fecha'
-                : `${sharedUnconverted} movimientos compartidos no tienen cotización para su fecha`}
-              {' '}y se sumaron sin convertir. Este saldo mezcla ARS y USD.
-            </p>
+          {sharedBalance !== null && balanceError && (
+            <p className="text-xs text-negative mt-2">⚠ No se pudo actualizar el saldo: {balanceError}</p>
           )}
           {settleError && <p className="text-xs text-negative mt-1">{settleError}</p>}
         </div>
