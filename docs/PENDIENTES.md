@@ -7,6 +7,45 @@
 
 ---
 
+## ⚠️ PRIORIDAD 1 — Saldo compartido: la cuenta está bien, los DATOS a revisar (2026-11-26)
+
+El dueño sentía que el saldo estaba mal. Se verificó con 3 métodos independientes y
+**los tres coinciden: Juanto le debe a Coni $ 1.722.088,92** (vista ARS). Los scripts
+de verificación no se guardan en el repo (decisión del dueño: tenían UUIDs de usuarios).
+El dueño todavía no descarta errores en el saldo: **la revisión sigue abierta.**
+
+1. **Código real de la app** (`fx.ts` + bloque de `DashboardPage.tsx` leídos del disco)
+   con los datos que ve cada usuario vía RLS (impersonando con `request.jwt.claims`).
+   Ambos ven 1190 filas; saldos exactamente opuestos.
+2. **Partida doble en SQL** (puso vs. le tocaba), numeric exacto, lookup de cotización
+   propio. Igual al centavo; la suma de ambos saldos da 0.
+3. **Anclado en la última liquidación real (2026-05-04)**: post-ancla da −1.724.854,12,
+   + resto de 2.765,19 que quedó sin cerrar ese día = −1.722.088,93 (centavo de redondeo).
+
+**Conclusión: la aritmética está bien. Lo que probablemente "suena mal" son datos
+cargados.** El dueño cerró sin leer el informe: **retomar explicándoselo** y pedirle que
+revise con Coni:
+
+- **4 alquileres cargados como `loan` por Coni** (100% a cargo de Juanto): 04/08
+  632.525 "Préstamo alquiler", 03/09 829.341, 05/10 578.091, 05/11 838.327 (total
+  2.878.284 = 93% de los préstamos de Coni). En **sep y oct Juanto TAMBIÉN cargó
+  alquiler+expensas como `shared`** (1.595.041 y 1.092.541). ¿Préstamo real, debería ser
+  compartido, o duplicado? Si los 4 fueran `shared`, el saldo bajaría a ~282.947.
+- **Julio:** "Alquiler" 566.250 (Juanto) y "Alquiler ok" 566.250 (Coni), ambos `shared`.
+  Se cancelan entre sí; si es un mismo pago duplicado, el saldo está mal en 283.125.
+- **No liquidan desde 2026-05-04** (nadie usó "Saldar deuda" en la app). Contradice el
+  supuesto de DECISIONS 2026-08-05 ("liquidan seguido"): con 7 meses abiertos, la vista
+  USD (U$S 1.056,65 ≈ $1.630/USD, promedio histórico) difiere mucho de convertir a MEP de
+  hoy. **Liquidar mirando ARS.**
+- Contexto: las liquidaciones anteriores a 2026-05 (import histórico de otra app,
+  descripciones "constanzacriado pagó Juan T.") no dejan el saldo en cero — la otra app
+  probablemente llevaba ARS y USD por separado. No afecta si se ancla en mayo 2026.
+
+Próximos pasos posibles (requieren OK): corregir los movimientos que el dueño indique,
+dejar los scripts en el repo, registrar en DECISIONS.
+
+---
+
 ## Migrar a las API keys nuevas de Supabase — ANTES de "early 2027"
 
 El dashboard avisa: *"Legacy API keys will be retired in early 2027"*. Plan y motivos
@@ -16,8 +55,9 @@ en DECISIONS.md (2026-11-26).
   recordatorios manda la secret key (Vault `secret_api_key`) en el header `apikey`.
 - [x] **Fase B — frontend.** `VITE_SUPABASE_ANON_KEY` → `VITE_SUPABASE_PUBLISHABLE_KEY`
   en `src/lib/supabase.ts`, `.env`, `.env.production`, `.env.example` y el keepalive.
-  Probado directo en producción por decisión del dueño (sin prueba local). Pendiente:
-  revisar si Cloudflare Pages tiene `VITE_SUPABASE_ANON_KEY` seteada y borrarla.
+  Probado directo en producción por decisión del dueño (sin prueba local): **anda**
+  (confirmado 2026-11-26). Pendiente del dueño: revisar si Cloudflare Pages tiene
+  `VITE_SUPABASE_ANON_KEY` seteada y borrarla.
 - [ ] **Fase C — apagar legacy.** Después de unos días OK (y del recordatorio del 2/12):
   abrir la PWA en los dos celulares para que no quede un bundle viejo en caché,
   desactivar las legacy en el dashboard (reversible) y borrar de Vault el secreto
