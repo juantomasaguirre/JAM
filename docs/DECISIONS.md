@@ -5,6 +5,31 @@
 
 ---
 
+### 2026-12-01 — Revisión del saldo compartido cerrada: el saldo es correcto
+El dueño sospechaba del saldo. Se revisó con 3 métodos independientes (2026-11-26) y
+luego anclando en la última liquidación real. **Conclusión: la cuenta y los datos están
+bien.** Saldo al 2026-12-01: Juanto le debe a Coni $ 496.666,42 (vista ARS).
+
+- **Base verificada:** la liquidación del 2026-05-04 (Coni pagó 372.120,75) deja el saldo
+  en exactamente $ 0,00 en pesos y U$S 0,00 en dólares, contando ese día todo salvo
+  "Agip" y "Metrogas" (que quedaron para después; "Cuota mueble 5" sí entró).
+- **Los `loan` mensuales de Coni por alquiler están bien** (lo confirmó el dueño). La
+  sospecha anotada el 2026-11-26 en PENDIENTES quedó descartada.
+- **Desde la liquidación:** casi toda la deuda se generó en mayo (pasaje de avión);
+  de junio a noviembre los meses se compensan y cada uno cierra cerca de cero.
+
+**Residuo de $ 21.462,69 — decisión del dueño: se ignora.** Los 8 préstamos en USD de
+2023–2025 netean U$S 0,00 exacto, pero la app convierte cada uno al MEP de su fecha y
+deja ese residuo a favor de Juanto en la vista ARS (contando bien, la deuda real es
+$ 518.129,11). No se toca el código ni se carga un ajuste: es poca plata y no vuelve a
+aparecer salvo que carguen préstamos nuevos en USD. Es la "tensión conocida" de la
+entrada 2026-08-05; además, el supuesto de esa entrada de que "liquidan seguido" no se
+cumplió (7 meses sin liquidar).
+
+Los scripts de verificación no se guardan en el repo (tenían UUIDs de usuarios).
+
+---
+
 ### 2026-11-26 — Migración a las API keys nuevas (publishable / secret)
 Supabase retira `anon` y `service_role` en early 2027. Se migra en tres fases para que
 la app no se corte nunca: las legacy y las nuevas conviven hasta que el dueño apaga las
