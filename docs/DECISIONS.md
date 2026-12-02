@@ -5,6 +5,21 @@
 
 ---
 
+### 2026-12-02 — Saldo inicial corregido: cuotas del mueble cargadas tarde
+El 2026-12-02 se cargaron 4 cuotas `shared` del mueble (8 a 11, ago–nov 2026, $ 63.641
+c/u, pagó Juanto) que habían quedado colgadas. Aparecían como "Cambios en meses cerrados"
+por $ 127.282 (la mitad de las 4). **Decisión del dueño:** absorberlas en el saldo inicial
+en vez de dejarlas para el primer cierre, para que la alerta no quede colgada. Era lo último
+pendiente de cargar de esos meses.
+
+Migración `20261202000001`: recalcula la fila de saldo inicial desde los movimientos (no se
+escribe el número a mano). Saldo inicial "todo hasta nov 2026" pasa a **Juanto debe
+$ 369.384,42** (antes 496.666,42); ajuste en 0. El total del saldo no cambió: ya las
+contaba como ajuste. El mecanismo de cierres sigue igual: lo que se cargue tarde de
+ahora en más vuelve a aparecer como ajuste y entra en el próximo cierre.
+
+---
+
 ### 2026-12-01 — Saldo compartido por cierres mensuales
 El saldo pasa a llevarse por mes: al terminar un mes, cualquiera de los dos lo cierra con
 un botón y su saldo queda congelado; el total es la suma de los cierres más lo abierto.
